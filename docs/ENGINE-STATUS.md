@@ -7,7 +7,8 @@
 
 The headless, deterministic rules engine for Joker's Table lives in `packages/engine` and imports
 nothing from the React app. It owns card rules, deck, Joker custody, turn lifecycle, elimination,
-victory, restart, events, validation, and redaction. The UI owns presentation only.
+victory, restart, events, validation, and redaction. The UI owns presentation only. The server
+(`apps/server`) drives this engine as the single authority.
 
 ## Implemented modules
 

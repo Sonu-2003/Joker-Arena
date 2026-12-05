@@ -136,28 +136,27 @@ push → GitHub Actions
 - Rollback: keep the last two deploys; `wrangler rollback` for the Worker; Pages keeps prior
   deployments.
 
-### wrangler.toml shape (conceptual)
+### wrangler.toml shape (implemented 2026-12-06, validated by `wrangler deploy --dry-run`)
 
 ```toml
 name = "jokers-table"
 main = "apps/server/src/index.ts"
-compatibility_date = "2026-11-01"
+compatibility_date = "2025-09-23"
 
-[[durable_objects.bindings]]
-name = "TABLE_ROOM"
-class_name = "TableRoom"
+[build]
+command = "npm run build"
 
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["TableRoom"]
+[assets]
+directory = "./apps/web/dist"
+not_found_handling = "single-page-application"
 
-[vars]
-PUBLIC_APP_ORIGIN = "https://jokerstable.pages.dev"
-ENVIRONMENT = "production"
+[durable_objects]
+bindings = [{ name = "ROOMS", class_name = "TableRoomDO" }]
+
+[exports.TableRoomDO]
+type = "durable-object"
+storage = "sqlite"
 ```
-
-SQLite-backed DO classes are required on the free plan; the KV-backed legacy class is not an
-option for new objects.
 
 ## 7. Domain and TLS
 

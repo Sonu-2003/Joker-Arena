@@ -1,15 +1,27 @@
 # Testing
 
-**Status:** Phase 3 engine test suite complete and green.
+**Status:** Phase 3 engine + multiplayer server test suites complete and green.
 **Version:** 0.1 · **Updated:** 2026-12-06
 
 ## Phase 3 engine results (final audit)
 
 | Check | Command | Result |
 |---|---|---|
-| Unit + integration engine tests | `npm test` | **60/60 passed, 0 failed, 0 skipped** (Vitest, 10 files) |
-| TypeScript typecheck (engine + web) | `npm run typecheck` | **Pass** |
-| Production build | `npm run build` | **Pass** |
+| Unit + integration engine tests | `npm test -w @jokers-table/engine` | **60/60 passed, 0 failed, 0 skipped** (Vitest, 10 files) |
+| TypeScript typecheck (engine + web) | `npm run typecheck -w @jokers-table/engine` | **Pass** |
+| Production build | `npm run build -w @jokers-table/engine` | **Pass** |
+
+## Phase 3 multiplayer server results
+
+| Check | Command | Result |
+|---|---|---|
+| Lobby / lifecycle / action / redaction / disconnect server tests | `npm test -w @jokers-table/server` | **14/14 passed, 0 failed, 0 skipped** (Vitest, 2 files) |
+| TypeScript typecheck (server) | `npm run typecheck -w @jokers-table/server` | **Pass** |
+
+Multiplayer coverage at the room level: create/host seat, join assignment and full-table handling,
+ready flags, host start rules (≥ 3 players, all ready), lobby-phase rejection, deck draw application,
+duplicate-action rejection, not-your-turn rejection, redacted view (own hand only, no seed pre-game-over,
+hand counts only for opponents), game-over reveal, and lobby disconnect handling.
 
 ## Executed coverage areas
 
@@ -45,9 +57,10 @@ with skipping, and single-active-Joker victory.
 
 ## Commands
 
-- `npm test` — engine unit tests (Vitest).
-- `npm run typecheck` — engine + web typecheck.
+- `npm test` — engine + multiplayer server unit tests (Vitest, workspaces).
+- `npm run typecheck` — engine + web + server typecheck.
 - `npm run build` — engine typecheck + web production build.
+- `npx wrangler deploy --dry-run` — validate the Worker + Durable Object + assets deployment shape.
 
 ---
 

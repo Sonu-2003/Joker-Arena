@@ -105,6 +105,10 @@ rather than downgrading the whole project. Re-check versions at M0 and before la
 - Phase 3 status (2026-12-06): implemented in `packages/engine` (cards, RNG, deal, state, reducer,
   redaction, invariants) and verified — 60/60 engine unit tests green, typecheck and build pass. See
   [ENGINE-STATUS](ENGINE-STATUS.md) and [PROGRESS](PROGRESS.md).
+- Phase 3 multiplayer server status (2026-12-06): implemented in `apps/server` (Worker entry,
+  `TableRoomDO`, `TableRoom`, `RoomHub`) on top of the engine — lobby lifecycle, server-side action
+  validation, redacted fan-out, disconnect handling, and multiplayer tests all green; `wrangler deploy
+  --dry-run` passes. See [Multiplayer](architecture/multiplayer.md) and [PROGRESS](PROGRESS.md).
 
 ## 4. Data flow
 

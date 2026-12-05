@@ -1,3 +1,4 @@
+export { SEAT_COUNT } from './deal.js';
 export {
   ALL_CARDS,
   JOKER,

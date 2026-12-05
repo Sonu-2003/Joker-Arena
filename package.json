@@ -3,16 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "workspaces": [
-    "apps/web",
-    "packages/engine"
+    "apps/*",
+    "packages/*"
   ],
   "scripts": {
     "dev": "npm run dev -w @jokers-table/web",
     "build": "npm run typecheck -w @jokers-table/engine && npm run build -w @jokers-table/web",
     "preview": "npm run preview -w @jokers-table/web",
     "deploy": "wrangler deploy",
-    "test": "npm run test -w @jokers-table/engine",
-    "typecheck": "npm run typecheck -w @jokers-table/engine && npm run typecheck -w @jokers-table/web"
+    "dev:multiplayer": "npm run dev -w @jokers-table/server",
+    "test": "npm run test -w @jokers-table/engine && npm run test -w @jokers-table/server",
+    "typecheck": "npm run typecheck -w @jokers-table/engine && npm run typecheck -w @jokers-table/web && npm run typecheck -w @jokers-table/server"
   },
   "engines": {
     "node": ">=22.12.0"

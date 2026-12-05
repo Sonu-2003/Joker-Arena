@@ -11,6 +11,7 @@ import { NotFoundScreen } from './screens/NotFoundScreen';
 import { TableScreen } from './screens/TableScreen';
 import { ProfileProvider } from './state/profile';
 import { SettingsProvider, useAppReducedMotion } from './state/settings';
+import { MultiplayerProvider } from './state/multiplayer';
 import { ToastProvider } from './state/toast';
 import { tableAudio } from './audio/engine';
 import { cx } from './lib/cx';
@@ -114,11 +115,13 @@ export function App() {
   return (
     <SettingsProvider>
       <ProfileProvider>
-        <ToastProvider>
-          <RouterProvider>
-            <Shell />
-          </RouterProvider>
-        </ToastProvider>
+        <MultiplayerProvider>
+          <ToastProvider>
+            <RouterProvider>
+              <Shell />
+            </RouterProvider>
+          </ToastProvider>
+        </MultiplayerProvider>
       </ProfileProvider>
     </SettingsProvider>
   );

@@ -9,6 +9,12 @@ One Durable Object (DO) per table, addressed by table code. The DO is the single
 table's state. Clients never talk to each other about game state; they talk to the DO. Voice is a
 separate peer-to-peer plane.
 
+**Implementation status (2026-12-06):** the Worker gateway (`apps/server/src/index.ts`), the
+`TableRoomDO`, the `TableRoom` authority, and the `RoomHub` socket dispatch are implemented in
+`apps/server` and tested against this design (14 server tests green). The DO currently keeps room
+state in memory; SQLite persistence, WebSocket hibernation wiring, and alarm-based turn timeouts
+remain follow-ups in the DO layer. See [PROGRESS](../PROGRESS.md).
+
 ```
                        Cloudflare edge
   ┌──────────────────────────────────────────────────────────┐
