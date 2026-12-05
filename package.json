@@ -10,10 +10,14 @@
     "dev": "npm run dev -w @jokers-table/web",
     "build": "npm run typecheck -w @jokers-table/engine && npm run build -w @jokers-table/web",
     "preview": "npm run preview -w @jokers-table/web",
+    "deploy": "wrangler deploy",
     "test": "npm run test -w @jokers-table/engine",
     "typecheck": "npm run typecheck -w @jokers-table/engine && npm run typecheck -w @jokers-table/web"
   },
   "engines": {
     "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
   }
 }
