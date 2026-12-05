@@ -1,0 +1,475 @@
+.landing {
+  position: relative;
+  width: 100%;
+  max-width: calc(var(--content-max) + var(--page-pad) * 2);
+  margin: 0 auto;
+  padding: calc(var(--header-h) + clamp(2rem, 5vw, 4.5rem)) var(--page-pad) 2rem;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  min-height: min(68vh, 680px);
+  padding-bottom: clamp(2rem, 5vw, 4rem);
+}
+
+.copy {
+  position: relative;
+  z-index: 2;
+  max-width: 37rem;
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 1.3rem;
+  color: var(--ash);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+}
+
+.rule {
+  width: 40px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold));
+}
+
+.title {
+  margin: 0 0 1.4rem;
+  font-size: clamp(3rem, 6.4vw, 5.6rem);
+  font-weight: 500;
+  line-height: 0.94;
+  letter-spacing: -0.022em;
+  color: var(--ivory);
+  text-wrap: balance;
+}
+
+.title em {
+  font-style: italic;
+  color: var(--champagne);
+  text-shadow: 0 0 44px rgba(201, 162, 39, 0.18);
+}
+
+.lede {
+  max-width: 34rem;
+  margin: 0 0 2rem;
+  color: var(--ash);
+  font-size: clamp(0.94rem, 1.2vw, 1.05rem);
+  line-height: 1.72;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-bottom: 2.4rem;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0;
+  border-top: 1px solid var(--line-faint);
+  padding-top: 1.15rem;
+  max-width: 30rem;
+}
+
+.facts > div {
+  flex: 1 1 0;
+  min-width: 5.5rem;
+  padding-right: 1.2rem;
+}
+
+.facts > div + div {
+  padding-left: 1.2rem;
+  border-left: 1px solid var(--line-faint);
+}
+
+.facts dt {
+  margin-bottom: 0.2rem;
+  color: var(--ash-dim);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--ivory-dim);
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(360px, 46vw, 560px);
+  isolation: isolate;
+}
+
+.halo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(44vw, 520px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(106, 27, 42, 0.4) 0%, rgba(75, 18, 32, 0.12) 44%, transparent 70%);
+  transform: translate(-50%, -50%);
+  filter: blur(6px);
+}
+
+.orbit,
+.orbitInner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid rgba(201, 162, 39, 0.18);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) rotate(-18deg);
+}
+
+.orbit {
+  width: min(38vw, 440px);
+  aspect-ratio: 1;
+}
+
+.orbitInner {
+  width: min(26vw, 300px);
+  aspect-ratio: 1;
+  border-color: rgba(232, 215, 168, 0.09);
+  transform: translate(-50%, -50%) rotate(24deg);
+}
+
+.orbit::before,
+.orbitInner::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 28%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 10px rgba(201, 162, 39, 0.7);
+}
+
+.cardSlot {
+  position: absolute;
+  width: clamp(108px, 13vw, 176px);
+  filter: drop-shadow(0 30px 44px rgba(0, 0, 0, 0.55));
+  animation: card-hover 7.5s var(--ease-in-out) infinite;
+}
+
+.cardLeft {
+  top: 44%;
+  left: 12%;
+  z-index: 1;
+  transform: rotate(-14deg) translateY(-50%);
+}
+
+.cardJoker {
+  top: 47%;
+  left: 50%;
+  z-index: 3;
+  width: clamp(126px, 15.5vw, 208px);
+  transform: translate(-50%, -50%);
+  animation-delay: -2.4s;
+  animation-duration: 8.5s;
+}
+
+.cardRight {
+  top: 46%;
+  right: 10%;
+  z-index: 2;
+  transform: rotate(13deg) translateY(-50%);
+  animation-delay: -4.8s;
+}
+
+.ticket {
+  position: absolute;
+  right: 2%;
+  bottom: 4%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.7rem 0.95rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(10, 8, 12, 0.82);
+  box-shadow: var(--shadow-deep);
+  backdrop-filter: blur(8px);
+}
+
+.ticketEyebrow {
+  color: var(--gold);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.ticket strong {
+  color: var(--champagne);
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.pillar {
+  position: relative;
+  padding: 1.7rem clamp(1rem, 2.4vw, 2rem) 1.8rem;
+}
+
+.pillar + .pillar {
+  border-left: 1px solid var(--line-faint);
+}
+
+.pillarIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--gold);
+  background: rgba(201, 162, 39, 0.05);
+}
+
+.pillarTitle {
+  margin: 0 0 0.35rem;
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 600;
+  color: var(--ivory);
+}
+
+.pillarBody {
+  margin: 0;
+  max-width: 30ch;
+  color: var(--ash);
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 1.6rem 0 0.5rem;
+}
+
+.previewNote {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--ash-dim);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+}
+
+.previewDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+
+.footerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem;
+  border: 0;
+  background: transparent;
+  color: var(--champagne);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: color var(--dur-2) var(--ease-out);
+}
+
+.footerLink:hover {
+  color: var(--gold-bright);
+}
+
+@keyframes card-hover {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -10px;
+  }
+}
+
+[data-motion="reduced"] .cardSlot {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardSlot {
+    animation: none;
+  }
+}
+
+@media (max-width: 980px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding-bottom: 2.5rem;
+  }
+
+  .copy {
+    max-width: 44rem;
+  }
+
+  .title {
+    font-size: clamp(2.8rem, 9vw, 4.5rem);
+  }
+
+  .art {
+    min-height: clamp(300px, 56vw, 420px);
+    max-width: 560px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .halo {
+    width: min(60vw, 420px);
+  }
+
+  .orbit {
+    width: min(52vw, 340px);
+  }
+
+  .orbitInner {
+    width: min(36vw, 230px);
+  }
+
+  .cardSlot {
+    width: clamp(96px, 17vw, 146px);
+  }
+
+  .cardJoker {
+    width: clamp(112px, 20vw, 170px);
+  }
+
+  .ticket {
+    right: 2%;
+    bottom: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .pillars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pillar {
+    padding: 1.4rem 0.2rem;
+  }
+
+  .pillar + .pillar {
+    border-left: 0;
+    border-top: 1px solid var(--line-faint);
+  }
+
+  .pillarBody {
+    max-width: 46ch;
+  }
+
+  .footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .actions > * {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .landing {
+    padding-top: calc(var(--header-h) + 1.7rem);
+  }
+
+  .eyebrow {
+    font-size: 0.55rem;
+    letter-spacing: 0.18em;
+  }
+
+  .title {
+    font-size: clamp(2.5rem, 12.5vw, 3.4rem);
+  }
+
+  .lede {
+    font-size: 0.9rem;
+    margin-bottom: 1.6rem;
+  }
+
+  .actions {
+    flex-direction: column;
+    align-items: stretch;
+    margin-bottom: 1.9rem;
+  }
+
+  .cardSlot {
+    width: 27vw;
+  }
+
+  .cardJoker {
+    width: 32vw;
+  }
+
+  .cardLeft {
+    left: 6%;
+  }
+
+  .cardRight {
+    right: 5%;
+  }
+
+  .ticket {
+    bottom: -0.5rem;
+    right: 0;
+    transform: scale(0.92);
+    transform-origin: bottom right;
+  }
+
+  .facts > div {
+    padding-right: 0.8rem;
+  }
+
+  .facts > div + div {
+    padding-left: 0.8rem;
+  }
+}

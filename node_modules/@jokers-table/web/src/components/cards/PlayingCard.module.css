@@ -1,0 +1,261 @@
+.card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  border: 1px solid rgba(201, 162, 39, 0.5);
+  border-radius: clamp(7px, 5%, 16px);
+  background: linear-gradient(160deg, #fbf7ee 0%, #f0e7d6 58%, #e8dcc6 100%);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.46),
+    0 2px 4px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  container-type: inline-size;
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out),
+    filter var(--dur-2) var(--ease-out),
+    opacity var(--dur-2) var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.faceDown {
+  background: #2b0a14;
+}
+
+.interactive {
+  cursor: pointer;
+}
+
+.interactive:hover {
+  z-index: 5;
+  transform: translateY(-12px) scale(1.015);
+  box-shadow:
+    0 24px 48px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(201, 162, 39, 0.72),
+    0 0 28px rgba(201, 162, 39, 0.16);
+}
+
+.selected,
+.selected:hover {
+  z-index: 6;
+  transform: translateY(-19px) scale(1.02);
+  box-shadow:
+    0 0 0 2px var(--gold-bright),
+    0 24px 52px rgba(0, 0, 0, 0.56),
+    0 0 38px rgba(201, 162, 39, 0.28);
+}
+
+.dimmed {
+  opacity: 0.48;
+  filter: grayscale(0.45) saturate(0.6);
+}
+
+.hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.hit:disabled {
+  cursor: not-allowed;
+}
+
+.hit:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 4px;
+}
+
+.staticFace {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: inherit;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.55), transparent 55%),
+    linear-gradient(160deg, #fbf7ee 0%, #f2e9d8 58%, #e9ddc7 100%);
+  color: var(--card-ink);
+  --card-ink: #19141a;
+  --card-accent: #1b1620;
+}
+
+.face::before {
+  content: "";
+  position: absolute;
+  inset: 2.5cqw;
+  border: 0.45cqw solid rgba(169, 134, 28, 0.56);
+  border-radius: 1.9cqw;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.face::after {
+  content: "";
+  position: absolute;
+  inset: 4.15cqw;
+  border: 0.16cqw solid rgba(26, 21, 27, 0.12);
+  border-radius: 1.1cqw;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.red {
+  --card-ink: #241419;
+  --card-accent: #8a2338;
+}
+
+.black {
+  --card-ink: #171319;
+  --card-accent: #1b1620;
+}
+
+.corner {
+  position: absolute;
+  top: 4.4cqw;
+  left: 4.9cqw;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1cqw;
+  line-height: 1;
+}
+
+.cornerBR {
+  top: auto;
+  left: auto;
+  right: 4.9cqw;
+  bottom: 4.4cqw;
+  transform: rotate(180deg);
+}
+
+.rank {
+  font-family: var(--font-display);
+  font-size: 13.2cqw;
+  font-weight: 600;
+  letter-spacing: -0.06em;
+  line-height: 0.82;
+}
+
+.cornerSuit {
+  width: 6.1cqw;
+  color: var(--card-accent);
+}
+
+.pipField {
+  position: absolute;
+  inset: 15.5cqw 9.5cqw 13.5cqw;
+  z-index: 1;
+}
+
+.pip {
+  position: absolute;
+  color: var(--card-accent);
+}
+
+.ace {
+  position: absolute;
+  top: 51%;
+  left: 50%;
+  z-index: 1;
+  width: 41%;
+  color: var(--card-accent);
+  transform: translate(-50%, -50%);
+  opacity: 0.94;
+}
+
+.court {
+  position: absolute;
+  inset: 14.5cqw 8cqw 12.5cqw;
+  z-index: 1;
+}
+
+.footerMark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 0;
+  width: 30%;
+  color: var(--card-accent);
+  opacity: 0.045;
+  transform: translate(-50%, -50%);
+}
+
+.jokerFace {
+  background:
+    radial-gradient(120% 90% at 50% 8%, rgba(255, 255, 255, 0.55), transparent 54%),
+    radial-gradient(90% 70% at 50% 100%, rgba(201, 162, 39, 0.16), transparent 60%),
+    linear-gradient(160deg, #fbf6e9 0%, #f1e5cc 56%, #e5d4b5 100%);
+}
+
+.jokerFace::before {
+  border-color: rgba(169, 134, 28, 0.72);
+  inset: 2.1cqw;
+}
+
+.jokerCorner {
+  color: #8b742a;
+  gap: 0.35cqw;
+}
+
+.jokerStar {
+  font-size: 9cqw;
+  line-height: 0.8;
+}
+
+.jokerWord {
+  font-family: var(--font-ui);
+  font-size: 2.55cqw;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.jokerArt {
+  position: absolute;
+  inset: 1.6cqw;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.backWrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #2b0a14;
+}
+
+@media (hover: none) {
+  .interactive:hover {
+    transform: none;
+    box-shadow:
+      0 14px 34px rgba(0, 0, 0, 0.46),
+      0 2px 4px rgba(0, 0, 0, 0.4),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  }
+
+  .selected,
+  .selected:hover {
+    transform: translateY(-13px) scale(1.015);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition-duration: 1ms;
+  }
+}

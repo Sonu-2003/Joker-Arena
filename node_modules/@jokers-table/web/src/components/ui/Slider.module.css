@@ -1,0 +1,112 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ivory-dim);
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--champagne);
+  letter-spacing: 0.04em;
+  min-width: 5.5ch;
+  text-align: right;
+}
+
+.range {
+  --pct: 50%;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    to right,
+    var(--gold) 0%,
+    var(--gold) var(--pct),
+    rgba(232, 215, 168, 0.14) var(--pct),
+    rgba(232, 215, 168, 0.14) 100%
+  );
+}
+
+.range::-moz-range-track {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: rgba(232, 215, 168, 0.14);
+}
+
+.range::-moz-range-progress {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -6px;
+  border: 1px solid rgba(244, 238, 226, 0.75);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f0d47e, #c9a227);
+  box-shadow: 0 0 0 4px rgba(201, 162, 39, 0.12), 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition:
+    transform var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+
+.range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 1px solid rgba(244, 238, 226, 0.75);
+  border-radius: 50%;
+  background: linear-gradient(180deg, #f0d47e, #c9a227);
+  box-shadow: 0 0 0 4px rgba(201, 162, 39, 0.12), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.range:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 6px rgba(201, 162, 39, 0.16), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.range:focus-visible {
+  outline: none;
+}
+
+.range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 6px rgba(201, 162, 39, 0.32), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--ash-dim);
+  line-height: 1.45;
+}
+
+.disabled {
+  opacity: 0.45;
+}
+
+.disabled .range {
+  cursor: not-allowed;
+}

@@ -1,0 +1,84 @@
+:root {
+  color-scheme: dark;
+
+  /* Core palette */
+  --ink: #08070a;
+  --ink-soft: #0d0b10;
+  --charcoal: #141216;
+  --smoke: #1e1b22;
+  --smoke-2: #27222c;
+  --burgundy: #4b1220;
+  --oxblood: #6a1b2a;
+  --wine: #2a0a12;
+  --gold: #c9a227;
+  --gold-bright: #e3c15a;
+  --champagne: #e8d7a8;
+  --ivory: #f4eee2;
+  --ivory-dim: #d8cdbb;
+  --ash: #9a8f9e;
+  --ash-dim: #6c6474;
+
+  /* Signals */
+  --signal-live: #d8b74a;
+  --signal-calm: #8c9b86;
+  --signal-alert: #b34b5c;
+
+  /* Lines and surfaces */
+  --line: rgba(201, 162, 39, 0.2);
+  --line-strong: rgba(201, 162, 39, 0.42);
+  --line-faint: rgba(232, 215, 168, 0.1);
+  --surface: rgba(20, 18, 22, 0.78);
+  --surface-solid: #141216;
+  --surface-raised: rgba(32, 28, 36, 0.86);
+  --glass: rgba(10, 8, 12, 0.64);
+
+  /* Typography */
+  --font-display: "Cormorant Garamond Variable", "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-ui: "Manrope Variable", Manrope, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-card: 0 18px 40px rgba(0, 0, 0, 0.42), 0 2px 0 rgba(255, 255, 255, 0.04) inset;
+  --shadow-deep: 0 36px 100px rgba(0, 0, 0, 0.62);
+  --shadow-gold: 0 0 0 1px rgba(201, 162, 39, 0.35), 0 0 34px rgba(201, 162, 39, 0.14);
+  --glow-gold: 0 0 24px rgba(201, 162, 39, 0.28);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-slow: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 120ms;
+  --dur-2: 220ms;
+  --dur-3: 360ms;
+  --dur-4: 520ms;
+  --dur-5: 900ms;
+
+  /* Layout */
+  --page-pad: clamp(18px, 4vw, 52px);
+  --content-max: 1240px;
+  --header-h: 68px;
+  --text-scale: 1;
+
+  /* Z layers */
+  --z-backdrop: 10;
+  --z-header: 40;
+  --z-overlay: 80;
+  --z-toast: 120;
+}
+
+[data-contrast="high"] {
+  --line: rgba(232, 215, 168, 0.46);
+  --line-strong: rgba(232, 215, 168, 0.72);
+  --ash: #c7bfca;
+  --ash-dim: #a69dab;
+  --surface: rgba(12, 10, 14, 0.94);
+  --surface-raised: rgba(26, 22, 30, 0.98);
+}

@@ -1,0 +1,66 @@
+.wrap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 560px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: calc(var(--header-h) + 2rem) var(--page-pad) 3rem;
+  text-align: center;
+}
+
+.eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--gold);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0 0 0.8rem;
+  font-size: clamp(2.4rem, 6vw, 3.6rem);
+  line-height: 1;
+  color: var(--ivory);
+}
+
+.body {
+  margin: 0 0 1.8rem;
+  color: var(--ash);
+  font-size: 0.88rem;
+  line-height: 1.7;
+}
+
+.card {
+  width: clamp(120px, 26vw, 168px);
+  margin-bottom: 1.8rem;
+  transform: rotate(-6deg);
+  filter: drop-shadow(0 26px 40px rgba(0, 0, 0, 0.5));
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.secondaryLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--champagne);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.secondaryLink:hover {
+  color: var(--gold-bright);
+}

@@ -1,0 +1,70 @@
+.fan {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  min-height: clamp(112px, 15vw, 172px);
+  padding: 1.3rem 0.5rem 1.6rem;
+  perspective: 1200px;
+}
+
+.slot {
+  position: relative;
+  flex: 0 0 auto;
+  width: clamp(76px, 8.4vw, 108px);
+  margin-left: clamp(-44px, -3.4vw, -26px);
+  transform-origin: 50% 100%;
+}
+
+.slot:first-child {
+  margin-left: 0;
+}
+
+.angle {
+  transform-origin: 50% 150%;
+  transition: transform var(--dur-3) var(--ease-out);
+  will-change: transform;
+}
+
+.faceSwap {
+  transform-style: preserve-3d;
+}
+
+.empty {
+  margin: 0;
+  align-self: center;
+  color: var(--ash-dim);
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 900px) {
+  .fan {
+    min-height: clamp(98px, 19vw, 140px);
+    padding: 1rem 0.4rem 1.3rem;
+  }
+
+  .slot {
+    width: clamp(66px, 12vw, 88px);
+    margin-left: -32px;
+  }
+}
+
+@media (max-width: 620px) {
+  .fan {
+    min-height: 96px;
+    padding: 0.8rem 0.2rem 1.1rem;
+  }
+
+  .slot {
+    width: clamp(58px, 15vw, 76px);
+    margin-left: -30px;
+  }
+}
+
+@media (hover: none) {
+  .slot {
+    margin-left: -34px;
+  }
+}

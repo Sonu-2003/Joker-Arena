@@ -1,0 +1,15 @@
+.app {
+  position: relative;
+  min-height: 100dvh;
+}
+
+.main {
+  position: relative;
+  z-index: 2;
+  min-height: 100dvh;
+}
+
+.tableMain {
+  height: 100dvh;
+  overflow: hidden;
+}
