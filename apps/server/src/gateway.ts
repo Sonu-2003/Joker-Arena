@@ -38,11 +38,22 @@ export class RoomHub {
     return client;
   }
 
-  detach(id: string): void {
+  detach(id: string, reason = 'DISCONNECT'): void {
     const client = this.clients.get(id);
     if (!client) return;
     this.clients.delete(id);
-    this.room.disconnect(client.seat);
+    const seat = client.seat;
+    const update = seat >= 0 ? this.room.disconnect(seat) : null;
+    // Remaining clients must learn the seat left and see the forfeit resolve.
+    if (seat >= 0) {
+      for (const otherId of this.joinedClientIds()) {
+        this.deliver(otherId, { type: 'PLAYER_LEFT', seat, reason });
+      }
+    }
+    if (update) {
+      this.broadcastUpdate(update.state, update.events);
+      return;
+    }
     if (this.room.getPhase() === 'FINISHED') {
       this.pushGameOver();
     }
@@ -53,17 +64,36 @@ export class RoomHub {
     if (!client) {
       return [errorMessage('NOT_IN_TABLE', 'Unknown socket')];
     }
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const message = parsed as ClientMessage;
+    let message: ClientMessage;
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      message = parsed as ClientMessage;
+    } catch {
+      return [errorMessage('ILLEGAL_ACTION', 'Malformed message')];
+    }
     switch (message.type) {
       case 'JOIN': {
+        if (client.seat >= 0) {
+          return [errorMessage('ILLEGAL_ACTION', 'Already seated at this table')];
+        }
         const join = this.room.join(message.name);
         if (!join.ok) {
           return [errorMessage(join.error.code, join.error.message)];
         }
         const session: Session = join.session;
         this.clients.set(id, { ...client, seat: session.seat, playerId: session.playerId, name: session.name });
-        this.deliver(id, { type: 'WELCOME', code: this.code, seat: session.seat });
+        this.deliver(id, {
+          type: 'WELCOME',
+          code: this.code,
+          seat: session.seat,
+          isHost: session.seat === this.room.host,
+        });
+        // Sync the existing roster to the late joiner so their lobby is real.
+        for (const other of this.room.sessionsList) {
+          if (other.seat === session.seat) continue;
+          this.deliver(id, { type: 'PLAYER_JOINED', seat: other.seat, name: other.name });
+          this.deliver(id, { type: 'READY', seat: other.seat, ready: other.ready });
+        }
         for (const otherId of this.joinedClientIds()) {
           if (otherId === id) continue;
           const other = this.clients.get(otherId);
@@ -72,12 +102,12 @@ export class RoomHub {
         return [];
       }
       case 'READY': {
+        if (client.seat !== message.seat) {
+          return [errorMessage('NOT_IN_TABLE', 'The player is not seated')];
+        }
         const state = this.room.readyState(message.seat, message.ready);
         if (!state.ok) {
           return [errorMessage(state.error.code, state.error.message)];
-        }
-        if (client.seat !== message.seat) {
-          return [errorMessage('NOT_IN_TABLE', 'The player is not seated')];
         }
         for (const otherId of this.joinedClientIds()) {
           const other = this.clients.get(otherId);
@@ -118,15 +148,8 @@ export class RoomHub {
         if (client.seat !== message.seat) {
           return [errorMessage('NOT_IN_TABLE', 'The player is not seated')];
         }
-        this.detach(id);
-        const reason = 'LEAVE';
-        for (const otherId of this.joinedClientIds()) {
-          const other = this.clients.get(otherId);
-          if (other) this.deliver(otherId, { type: 'PLAYER_LEFT', seat: message.seat, reason });
-        }
-        if (this.room.getPhase() === 'FINISHED') {
-          this.pushGameOver();
-        }
+        // detach() broadcasts PLAYER_LEFT and any forfeit state update.
+        this.detach(id, 'LEAVE');
         return [];
       }
       default:

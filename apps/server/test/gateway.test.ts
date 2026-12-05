@@ -51,12 +51,12 @@ describe('RoomHub multiplayer flow', () => {
     expect(hub.handleMessage('s1', { type: 'JOIN', requestId: 'r2', name: 'B' })).toEqual([]);
     expect(hub.handleMessage('s2', { type: 'JOIN', requestId: 'r3', name: 'C' })).toEqual([]);
 
-    expect(socket0.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 0 });
-    expect(socket1.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 1 });
-    expect(socket2.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 2 });
+    expect(socket0.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 0, isHost: true });
+    expect(socket1.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 1, isHost: false });
+    expect(socket2.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 2, isHost: false });
     expect(socket0.messages[1]).toEqual({ type: 'PLAYER_JOINED', seat: 1, name: 'B' });
     expect(socket0.messages[2]).toEqual({ type: 'PLAYER_JOINED', seat: 2, name: 'C' });
-    expect(socket1.messages[1]).toEqual({ type: 'PLAYER_JOINED', seat: 2, name: 'C' });
+    expect(socket1.messages).toContainEqual({ type: 'PLAYER_JOINED', seat: 2, name: 'C' });
 
     expect(hub.handleMessage('s0', { type: 'READY', requestId: 'r4', seat: 0, ready: true })).toEqual([]);
     expect(hub.handleMessage('s1', { type: 'READY', requestId: 'r5', seat: 1, ready: true })).toEqual([]);
@@ -96,6 +96,20 @@ describe('RoomHub multiplayer flow', () => {
     const actor = currentActorSocket;
 
     const before = actor.messages.length;
+
+    // A non-active player acting first is rejected. (Checked before the actor
+    // draws: a successful draw may end the turn and make this seat active.)
+    const foreignSeat = (actorSeat + 1) % 3;
+    const foreignSocket = sockets[foreignSeat];
+    if (!foreignSocket) throw new Error('Missing foreign socket');
+    const foreign = hub.handleMessage(foreignSocket.id, {
+      type: 'ACTION',
+      requestId: 'r9',
+      action: { type: 'DRAW_FROM_DECK' },
+    });
+    expect(foreign.length).toBe(1);
+    expect(foreign[0]).toEqual({ type: 'ERROR', code: 'NOT_YOUR_TURN', message: 'Wait for your turn' });
+
     const actionResult = hub.handleMessage(actor.id, {
       type: 'ACTION',
       requestId: 'r8',
@@ -116,17 +130,6 @@ describe('RoomHub multiplayer flow', () => {
     });
     expect(duplicate.length).toBe(1);
     expect(duplicate[0]).toEqual({ type: 'ERROR', code: 'ILLEGAL_ACTION', message: 'Duplicate request' });
-
-    const foreignSeat = (actorSeat + 1) % 3;
-    const foreignSocket = sockets[foreignSeat];
-    if (!foreignSocket) throw new Error('Missing foreign socket');
-    const foreign = hub.handleMessage(foreignSocket.id, {
-      type: 'ACTION',
-      requestId: 'r9',
-      action: { type: 'DRAW_FROM_DECK', targetSeat: 1 },
-    });
-    expect(foreign.length).toBe(1);
-    expect(foreign[0]).toEqual({ type: 'ERROR', code: 'NOT_YOUR_TURN', message: 'Wait for your turn' });
   });
 
   it('rejects actions before the game starts', () => {
@@ -139,5 +142,66 @@ describe('RoomHub multiplayer flow', () => {
     const action = hub.handleMessage('s0', { type: 'ACTION', requestId: 'r2', action: { type: 'FORFEIT' } });
     expect(action.length).toBe(1);
     expect(action[0]).toEqual({ type: 'ERROR', code: 'WRONG_PHASE', message: 'The game is not running' });
+  });
+
+  it('syncs the existing roster and ready flags to a late joiner', () => {
+    const { hub, sockets } = setup();
+    const socket2 = sockets[2];
+    if (!socket2) throw new Error('Missing socket');
+    hub.handleMessage('s0', { type: 'JOIN', requestId: 'r1', name: 'A' });
+    hub.handleMessage('s1', { type: 'JOIN', requestId: 'r2', name: 'B' });
+    hub.handleMessage('s0', { type: 'READY', requestId: 'r3', seat: 0, ready: true });
+    hub.handleMessage('s2', { type: 'JOIN', requestId: 'r4', name: 'C' });
+    expect(socket2.messages[0]).toEqual({ type: 'WELCOME', code: 'TEST01', seat: 2, isHost: false });
+    expect(socket2.messages).toContainEqual({ type: 'PLAYER_JOINED', seat: 0, name: 'A' });
+    expect(socket2.messages).toContainEqual({ type: 'PLAYER_JOINED', seat: 1, name: 'B' });
+    expect(socket2.messages).toContainEqual({ type: 'READY', seat: 0, ready: true });
+    expect(socket2.messages).toContainEqual({ type: 'READY', seat: 1, ready: false });
+  });
+
+  it('rejects ready spoofing, duplicate joins, malformed input, and non-host starts', () => {
+    const { hub, sockets } = setup();
+    const socket0 = sockets[0];
+    const socket1 = sockets[1];
+    if (!socket0 || !socket1) throw new Error('Missing sockets');
+    hub.handleMessage('s0', { type: 'JOIN', requestId: 'r1', name: 'A' });
+    hub.handleMessage('s1', { type: 'JOIN', requestId: 'r2', name: 'B' });
+    hub.handleMessage('s2', { type: 'JOIN', requestId: 'r3', name: 'C' });
+
+    const spoof = hub.handleMessage('s1', { type: 'READY', requestId: 'r4', seat: 0, ready: true });
+    expect(spoof).toEqual([{ type: 'ERROR', code: 'NOT_IN_TABLE', message: 'The player is not seated' }]);
+
+    const duplicateJoin = hub.handleMessage('s0', { type: 'JOIN', requestId: 'r5', name: 'A2' });
+    expect(duplicateJoin).toEqual([{ type: 'ERROR', code: 'ILLEGAL_ACTION', message: 'Already seated at this table' }]);
+
+    const malformed = hub.handleMessage('s0', '{not json');
+    expect(malformed).toEqual([{ type: 'ERROR', code: 'ILLEGAL_ACTION', message: 'Malformed message' }]);
+
+    hub.handleMessage('s0', { type: 'READY', requestId: 'r6', seat: 0, ready: true });
+    hub.handleMessage('s1', { type: 'READY', requestId: 'r7', seat: 1, ready: true });
+    hub.handleMessage('s2', { type: 'READY', requestId: 'r8', seat: 2, ready: true });
+    const nonHostStart = hub.handleMessage('s1', { type: 'START', requestId: 'r9' });
+    expect(nonHostStart).toEqual([{ type: 'ERROR', code: 'TARGET_INVALID', message: 'Only the host can start' }]);
+  });
+
+  it('broadcasts the forfeit update when a player disconnects mid-game', () => {
+    const { room, hub, sockets } = setup();
+    const socket0 = sockets[0];
+    const socket1 = sockets[1];
+    if (!socket0 || !socket1) throw new Error('Missing sockets');
+    hub.handleMessage('s0', { type: 'JOIN', requestId: 'r1', name: 'A' });
+    hub.handleMessage('s1', { type: 'JOIN', requestId: 'r2', name: 'B' });
+    hub.handleMessage('s2', { type: 'JOIN', requestId: 'r3', name: 'C' });
+    hub.handleMessage('s0', { type: 'READY', requestId: 'r4', seat: 0, ready: true });
+    hub.handleMessage('s1', { type: 'READY', requestId: 'r5', seat: 1, ready: true });
+    hub.handleMessage('s2', { type: 'READY', requestId: 'r6', seat: 2, ready: true });
+    hub.handleMessage('s0', { type: 'START', requestId: 'r7' });
+    if (!room.currentGame) throw new Error('Game did not start');
+
+    const before = socket1.messages.length;
+    hub.detach('s0');
+    const after = socket1.messages.slice(before);
+    expect(after[0]).toEqual({ type: 'PLAYER_LEFT', seat: 0, reason: 'DISCONNECT' });
+    expect(after.some((message) => message.type === 'STATE' || message.type === 'GAME_OVER')).toBe(true);
   });
 });

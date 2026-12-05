@@ -6,8 +6,9 @@ import { TextField } from '../components/ui/Field';
 import { Icon } from '../components/ui/Icon';
 import { Switch } from '../components/ui/Switch';
 import { cx } from '../lib/cx';
-import { generateRoomCode, saveRoomMeta } from '../lib/room';
+import { saveRoomMeta } from '../lib/room';
 import { useProfile } from '../state/profile';
+import { useMultiplayer } from '../state/multiplayer';
 import { useToast } from '../state/toast';
 import styles from './RoomScreen.module.css';
 
@@ -17,6 +18,7 @@ export function CreateRoomScreen() {
   const { profile, update } = useProfile();
   const { navigate } = useRouter();
   const { notify } = useToast();
+  const { createRoom } = useMultiplayer();
 
   const [name, setName] = useState(profile.name === 'Guest' ? '' : profile.name);
   const [roomName, setRoomName] = useState('');
@@ -28,7 +30,7 @@ export function CreateRoomScreen() {
   const displayName = name.trim() || 'Your place';
   const seed = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'guest';
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleaned = name.trim();
 
@@ -43,19 +45,23 @@ export function CreateRoomScreen() {
 
     setError(null);
 
-    const code = generateRoomCode();
-    update({ name: cleaned, sigilSeed: seed });
-    saveRoomMeta({
-      code,
-      name: roomName.trim() || 'The back room',
-      seats,
-      spectators,
-      voice,
-      host: cleaned,
-      createdAt: Date.now(),
-    });
-    notify('Room opened. Share the code when your guests arrive.');
-    navigate(`/lobby/${code}`);
+    try {
+      const code = await createRoom(cleaned, seats);
+      update({ name: cleaned, sigilSeed: seed });
+      saveRoomMeta({
+        code,
+        name: roomName.trim() || 'The back room',
+        seats,
+        spectators,
+        voice,
+        host: cleaned,
+        createdAt: Date.now(),
+      });
+      notify('Room opened. Share the code when your guests arrive.');
+      navigate(`/lobby/${code}`);
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : 'The room could not be opened.');
+    }
   };
 
   return (
@@ -127,7 +133,7 @@ export function CreateRoomScreen() {
                 label="Voice channel"
                 checked={voice}
                 onChange={setVoice}
-                hint="Reserved for the future voice room. No microphone is used in this preview."
+                hint="Reserved for a future voice room. Voice is not part of online play yet."
               />
               <Switch
                 label="Allow spectators"
@@ -140,8 +146,8 @@ export function CreateRoomScreen() {
             <div className={styles.notice}>
               <Icon name="lock" size={16} />
               <p>
-                Rooms are invite-only. This preview stores the room on this device only — no network
-                room is created.
+                Rooms are invite-only. The room is opened on the Joker&apos;s Table server when you open
+                it; share the code when your guests arrive.
               </p>
             </div>
 
@@ -194,8 +200,8 @@ export function CreateRoomScreen() {
             </div>
 
             <p className={styles.asideNote}>
-              Your eight-character code is minted when the room opens, then kept in this browser
-              session for the preview.
+              Your eight-character code is minted when the room opens on the server. Anyone with
+              the code can take an open seat until the host starts the table.
             </p>
             <div className={styles.miniCode}>•••• ••••</div>
           </div>

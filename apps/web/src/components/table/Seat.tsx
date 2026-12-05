@@ -12,9 +12,11 @@ type SeatProps = {
   style?: CSSProperties;
   className?: string;
   compact?: boolean;
+  /** When set, the seat is an actionable target (e.g. draw from this hand). */
+  onSelect?: () => void;
 };
 
-export function Seat({ player, isTurn = false, style, className, compact = false }: SeatProps) {
+export function Seat({ player, isTurn = false, style, className, compact = false, onSelect }: SeatProps) {
   const out = player.status === 'eliminated';
   const offline = player.status === 'offline' || !player.connected;
 
@@ -26,9 +28,24 @@ export function Seat({ player, isTurn = false, style, className, compact = false
         out && styles.out,
         offline && styles.offline,
         compact && styles.compact,
+        onSelect && styles.actionable,
         className,
       )}
       style={style}
+      {...(onSelect
+        ? {
+            role: 'button' as const,
+            tabIndex: 0,
+            'aria-label': `Draw from ${player.name}`,
+            onClick: onSelect,
+            onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onSelect();
+              }
+            },
+          }
+        : {})}
     >
       <div className={styles.avatarWrap}>
         <Avatar

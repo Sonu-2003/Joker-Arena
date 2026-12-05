@@ -25,7 +25,7 @@ export type ClientMessage =
   | { type: 'LEAVE'; requestId: string; seat: number };
 
 export type ServerMessage =
-  | { type: 'WELCOME'; code: string; seat: number }
+  | { type: 'WELCOME'; code: string; seat: number; isHost: boolean }
   | { type: 'PLAYER_JOINED'; seat: number; name: string }
   | { type: 'PLAYER_LEFT'; seat: number; reason: string }
   | { type: 'READY'; seat: number; ready: boolean }
@@ -36,7 +36,29 @@ export type ServerMessage =
 
 export type MultiplayerPhase = 'lobby' | 'playing' | 'finished';
 
-/** Minimal redacted snapshot shape sent by the server. */
+/** One seat as redacted by the server: counts only, never opponent hands. */
+export interface MultiplayerSeat {
+  readonly seatIndex: number;
+  readonly name: string;
+  readonly status: string;
+  readonly handCount: number;
+  readonly isDealer: boolean;
+  readonly isActive: boolean;
+  readonly eliminationReason: string | null;
+}
+
+export interface MultiplayerPending {
+  readonly type: string;
+  readonly options: readonly string[];
+}
+
+export interface MultiplayerDrawn {
+  readonly cardId: string;
+  readonly from: string;
+  readonly targetSeat: number | null;
+}
+
+/** Redacted snapshot shape sent by the server (mirrors the engine view). */
 export interface MultiplayerState {
   readonly schemaVersion: number;
   readonly tableId: string;
@@ -49,8 +71,8 @@ export interface MultiplayerState {
   readonly turnNumber: number;
   readonly source: string;
   readonly deckCount: number;
-  readonly discard: readonly unknown[];
-  readonly seats: readonly unknown[];
+  readonly discard: readonly { readonly cardId: string; readonly fromSeat: number; readonly reason: string }[];
+  readonly seats: readonly MultiplayerSeat[];
   readonly jokerHolderSeat: number | null;
   readonly deadlineAt: number | null;
   readonly version: number;
@@ -58,10 +80,10 @@ export interface MultiplayerState {
   readonly seed: string | null;
   readonly winnerSeat: number | null;
   readonly endReason: string | null;
-  readonly revealedHands: unknown;
-  readonly you: unknown;
-  readonly pending: unknown;
-  readonly drawn: unknown;
+  readonly revealedHands: readonly { readonly seat: number; readonly status: string; readonly hand: readonly string[] }[] | null;
+  readonly you: { readonly seatIndex: number; readonly hand: readonly string[] } | null;
+  readonly pending: MultiplayerPending | null;
+  readonly drawn: MultiplayerDrawn | null;
 }
 
 export interface MultiplayerEvent {
@@ -107,11 +129,12 @@ export class MultiplayerClient {
     return this.playerName;
   }
 
-  async createRoom(name: string): Promise<string> {
+  async createRoom(name: string, maxPlayers = 8): Promise<string> {
+    const seats = Math.min(8, Math.max(3, Math.trunc(maxPlayers)));
     const response = await fetch('/api/rooms', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ hostName: name }),
+      body: JSON.stringify({ hostName: name, maxPlayers: seats, seats }),
     });
     if (!response.ok) {
       throw new Error(`Could not create room (status ${response.status})`);
@@ -121,35 +144,68 @@ export class MultiplayerClient {
     if (!code) {
       throw new Error('Room creation response was missing a code');
     }
-    await this.connect(code, name);
+    await this.connect(code, name, `${this.options.url(code)}?seats=${seats}`);
     return code;
   }
 
-  async connect(code: string, name: string): Promise<void> {
+  /**
+   * Opens the socket and sends JOIN. Resolves only when the server accepts
+   * the seat (WELCOME); rejects if the server refuses or the socket dies
+   * before admission, so callers never navigate on a failed join.
+   */
+  async connect(code: string, name: string, urlOverride?: string): Promise<void> {
+    this.socket?.close();
     this.roomCode = code;
     this.playerName = name;
     this.manualClose = false;
     this.setStatus('connecting');
 
-    return new Promise<void>((resolve) => {
-      const socket = new WebSocket(this.options.url(code));
+    const wsUrl = (urlOverride ?? this.options.url(code))
+      .replace(/^https:/, 'wss:')
+      .replace(/^http:/, 'ws:');
+
+    return new Promise<void>((resolve, reject) => {
+      const socket = new WebSocket(wsUrl);
       this.socket = socket;
+      let welcomed = false;
+      let settled = false;
 
       socket.onopen = () => {
         this.setStatus('connected');
         this.reconnectAttempts = 0;
         this.send({ type: 'JOIN', requestId: `join-${Date.now()}`, name });
-        resolve();
       };
 
       socket.onmessage = (event: MessageEvent<string>) => {
-        const message = JSON.parse(event.data) as ServerMessage;
+        let message: ServerMessage;
+        try {
+          message = JSON.parse(event.data) as ServerMessage;
+        } catch {
+          return;
+        }
+        if (message.type === 'WELCOME') {
+          welcomed = true;
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        } else if (message.type === 'ERROR' && !welcomed && !settled) {
+          settled = true;
+          reject(new Error(message.message));
+          socket.close();
+          return;
+        }
         this.options.onMessage(message);
       };
 
       socket.onclose = () => {
-        this.socket = null;
+        if (this.socket === socket) this.socket = null;
         this.setStatus('disconnected');
+        if (!welcomed && !settled) {
+          settled = true;
+          reject(new Error('The connection closed before the server admitted you'));
+          return;
+        }
         this.scheduleReconnect();
       };
 
@@ -161,7 +217,7 @@ export class MultiplayerClient {
 
   send(message: ClientMessage): void {
     const socket = this.socket;
-    if (!socket) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
       return;
     }
     socket.send(JSON.stringify(message));
@@ -193,7 +249,8 @@ export class MultiplayerClient {
     const delay = Math.min(INITIAL_RECONNECT_DELAY_MS * 2 ** this.reconnectAttempts, MAX_RECONNECT_DELAY_MS);
     this.reconnectAttempts += 1;
     this.reconnectTimer = window.setTimeout(() => {
-      void this.connect(roomCode, playerName);
+      this.reconnectTimer = null;
+      void this.connect(roomCode, playerName).catch(() => undefined);
     }, delay);
   }
 

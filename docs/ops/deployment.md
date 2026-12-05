@@ -149,6 +149,7 @@ command = "npm run build"
 [assets]
 directory = "./apps/web/dist"
 not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
 
 [durable_objects]
 bindings = [{ name = "ROOMS", class_name = "TableRoomDO" }]

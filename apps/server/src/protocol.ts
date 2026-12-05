@@ -21,7 +21,7 @@ export type ClientMessage =
 
 /** Room → client messages. State is always redacted per viewer before leaving the server. */
 export type ServerMessage =
-  | { type: 'WELCOME'; code: string; seat: number }
+  | { type: 'WELCOME'; code: string; seat: number; isHost: boolean }
   | { type: 'PLAYER_JOINED'; seat: number; name: string }
   | { type: 'PLAYER_LEFT'; seat: number; reason: string }
   | { type: 'READY'; seat: number; ready: boolean }

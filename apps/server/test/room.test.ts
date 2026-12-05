@@ -56,6 +56,31 @@ describe('TableRoom lobby', () => {
     if (!start.ok) expect(start.error.code).toBe('ILLEGAL_ACTION');
   });
 
+  it('rejects a start attempted by a non-host seat', () => {
+    const room = makeRoom();
+    room.createRoom('Host');
+    room.join('Cass');
+    room.join('Theo');
+    room.readyState(0, true);
+    room.readyState(1, true);
+    room.readyState(2, true);
+    const start = room.start(1);
+    expect(start.ok).toBe(false);
+    if (!start.ok) expect(start.error.code).toBe('TARGET_INVALID');
+  });
+
+  it('promotes a new host when the lobby host leaves', () => {
+    const room = makeRoom();
+    room.createRoom('Host');
+    room.join('Cass');
+    room.disconnect(0);
+    expect(room.host).toBe(1);
+    const rejoined = room.join('Theo');
+    expect(rejoined.ok).toBe(true);
+    if (rejoined.ok) expect(rejoined.session.seat).toBe(0);
+    expect(room.host).toBe(1);
+  });
+
   it('rejects joins once the game has started', () => {
     const room = makeRoom();
     const started = startThreePlayerRoom(room);

@@ -11,9 +11,13 @@ separate peer-to-peer plane.
 
 **Implementation status (2026-12-06):** the Worker gateway (`apps/server/src/index.ts`), the
 `TableRoomDO`, the `TableRoom` authority, and the `RoomHub` socket dispatch are implemented in
-`apps/server` and tested against this design (14 server tests green). The DO currently keeps room
-state in memory; SQLite persistence, WebSocket hibernation wiring, and alarm-based turn timeouts
-remain follow-ups in the DO layer. See [PROGRESS](../PROGRESS.md).
+`apps/server` (19 server tests green), the web lobby/table screens consume the live protocol, and
+the full flow was verified live against `wrangler dev` with three WebSocket clients playing complete
+games (see [Testing](../TESTING.md)). Socket model: the DO accepts the server side of a
+`WebSocketPair` with `server.accept()`, returns the client side in the 101 response, attaches hub
+clients synchronously (pair sockets may not fire `open`), and derives the room code from the request
+URL. The DO currently keeps room state in memory; SQLite persistence, WebSocket hibernation wiring,
+and alarm-based turn timeouts remain follow-ups in the DO layer. See [PROGRESS](../PROGRESS.md).
 
 ```
                        Cloudflare edge

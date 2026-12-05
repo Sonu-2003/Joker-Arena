@@ -15,13 +15,35 @@
 
 | Check | Command | Result |
 |---|---|---|
-| Lobby / lifecycle / action / redaction / disconnect server tests | `npm test -w @jokers-table/server` | **14/14 passed, 0 failed, 0 skipped** (Vitest, 2 files) |
+| Lobby / lifecycle / action / redaction / disconnect server tests | `npm test -w @jokers-table/server` | **19/19 passed, 0 failed, 0 skipped** (Vitest, 2 files) |
 | TypeScript typecheck (server) | `npm run typecheck -w @jokers-table/server` | **Pass** |
 
-Multiplayer coverage at the room level: create/host seat, join assignment and full-table handling,
+Multiplayer coverage at the room/hub level: create/host seat, join assignment and full-table handling,
 ready flags, host start rules (≥ 3 players, all ready), lobby-phase rejection, deck draw application,
-duplicate-action rejection, not-your-turn rejection, redacted view (own hand only, no seed pre-game-over,
-hand counts only for opponents), game-over reveal, and lobby disconnect handling.
+duplicate-action rejection, duplicate-join rejection, ready-spoofing rejection, non-host start
+rejection, malformed-message rejection, late-joiner roster sync, host promotion on lobby leave,
+not-your-turn rejection, redacted view (own hand only, no seed pre-game-over, hand counts only for
+opponents), game-over reveal, disconnect-forfeit broadcast, and lobby disconnect handling.
+
+## Phase 3 live verification (real Worker + Durable Object)
+
+Run against `wrangler dev --local` with three independent WebSocket clients (scripted devices):
+
+| Check | Result |
+|---|---|
+| `POST /api/rooms` → 201, 8-char code; `GET /`, `GET /lobby/:code` SPA 200 | **Pass** |
+| JOIN ×3 distinct seats, host flags, READY, host START → STATE to all | **Pass** |
+| Redaction: disjoint private hands, seed hidden, counts-only seat views | **Pass** |
+| Foreign (off-turn) action rejected `NOT_YOUR_TURN` | **Pass** |
+| Full games played over the wire to `GAME_OVER` (77 and 80 actions, `LAST_WITH_JOKER`), seed + hands revealed | **Pass ×2** |
+| Lobby disconnect → `PLAYER_LEFT` broadcast; reconnect admitted; late joiner roster sync | **Pass** |
+
+The live run caught and fixed three real bugs the unit suite could not: SPA routes returning the
+Worker's 404 (fixed with `run_worker_first`), DO returning the accepted server socket in the 101
+response, and hub attach deferred to a socket `open` event that pair sockets may not fire.
+
+Not covered live: manual multi-tab browser playtest (UI verified by typecheck/build; scripted clients
+speak the identical protocol), DO eviction/persistence (documented follow-up), public-internet latency.
 
 ## Executed coverage areas
 

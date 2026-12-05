@@ -86,6 +86,20 @@ export class TableRoom {
     return this.hostSeat;
   }
 
+  /** Live sessions ordered by seat — the lobby roster source for the gateway. */
+  get sessionsList(): readonly Session[] {
+    return Array.from(this.sessions.values()).sort((a, b) => a.seat - b.seat);
+  }
+
+  /** Removes a seat and promotes a new host when the host leaves the lobby. */
+  private dropSession(seat: number): void {
+    this.sessions.delete(seat);
+    if (this.hostSeat === seat) {
+      const next = this.sessionsList[0];
+      this.hostSeat = next ? next.seat : -1;
+    }
+  }
+
   createRoom(hostName: string): JoinResult {
     const join = this.joinLocked(hostName);
     if (join.ok) this.hostSeat = join.session.seat;
@@ -97,7 +111,7 @@ export class TableRoom {
       return failure('WRONG_PHASE', 'The room is not accepting joins');
     }
     const join = this.joinLocked(name);
-    if (join.ok && this.sessions.size === 1) this.hostSeat = join.session.seat;
+    if (join.ok && this.hostSeat === -1) this.hostSeat = join.session.seat;
     return join;
   }
 
@@ -132,8 +146,8 @@ export class TableRoom {
       return failure('WRONG_PHASE', 'Only a lobby can start');
     }
     const host = this.sessions.get(hostSeat);
-    if (!host) {
-      return failure('TARGET_INVALID', 'The host is not in this room');
+    if (!host || hostSeat !== this.hostSeat) {
+      return failure('TARGET_INVALID', 'Only the host can start');
     }
     const occupied = Array.from(this.sessions.keys()).sort((a, b) => a - b);
     if (occupied.length < Math.min(MIN_PLAYERS, this.maxPlayers)) {
@@ -203,32 +217,42 @@ export class TableRoom {
       return { ok: true, applied: false, error: result.error };
     }
     this.game = result.state;
+    if (result.state.phase === 'GAME_OVER') this.phase = 'FINISHED';
     const redacted = redactState(result.state, seat);
     return { ok: true, applied: true, state: result.state, events: result.events, redacted };
   }
 
-  /** The server-side forfeit path used by LEAVE and by disconnect handling. */
-  runForfeit(seat: number, playerId: string): boolean {
-    if (this.phase !== 'PLAYING' || !this.game) return false;
+  /**
+   * The server-side forfeit path used by LEAVE and by disconnect handling.
+   * Returns the applied update so the gateway can broadcast it, or null.
+   */
+  runForfeit(
+    seat: number,
+    playerId: string,
+  ): { readonly state: GameState; readonly events: readonly GameEvent[] } | null {
+    if (this.phase !== 'PLAYING' || !this.game) return null;
     const result = reduce(this.game, { type: 'FORFEIT', playerId, expectedVersion: this.game.version } as GameAction, {
       now: this.now(),
     });
-    if (!result.ok) return false;
+    if (!result.ok) return null;
     this.game = result.state;
-    this.sessions.delete(seat);
+    this.dropSession(seat);
     this.phase = result.state.phase === 'GAME_OVER' ? 'FINISHED' : 'PLAYING';
-    return true;
+    return { state: result.state, events: result.events };
   }
 
-  /** Mark a seat offline; the turn authority then resolves via the engine. */
-  disconnect(seat: number): void {
+  /**
+   * Mark a seat offline; during play the engine resolves the forfeit and the
+   * resulting update is returned for broadcast. In the lobby the seat drops.
+   */
+  disconnect(seat: number): { readonly state: GameState; readonly events: readonly GameEvent[] } | null {
     const session = this.sessions.get(seat);
-    if (!session) return;
+    if (!session) return null;
     if (this.phase === 'PLAYING' && this.game) {
-      void this.runForfeit(seat, session.playerId);
-      return;
+      return this.runForfeit(seat, session.playerId);
     }
-    this.sessions.delete(seat);
+    this.dropSession(seat);
+    return null;
   }
 
   /** Turn expiry policy: a missed deadline forfeits the active seat. */
@@ -240,7 +264,7 @@ export class TableRoom {
     const playerId = this.game.seats[seat]?.playerId;
     if (!playerId) return false;
     const ok = this.runForfeit(seat, playerId);
-    return ok;
+    return ok !== null;
   }
 
   snapshotFor(seat: number): RedactedState | null {
@@ -260,13 +284,17 @@ export class TableRoom {
     return this.phase;
   }
 
-  /** Intentional leave: drop the seat, then resolve any in-game forfeit. */
-  leave(seat: number): void {
+  /**
+   * Intentional leave: during play the engine resolves the forfeit (returned
+   * for broadcast); in the lobby the seat simply drops.
+   */
+  leave(seat: number): { readonly state: GameState; readonly events: readonly GameEvent[] } | null {
     const session = this.sessions.get(seat);
-    if (!session) return;
-    this.sessions.delete(seat);
+    if (!session) return null;
     if (this.phase === 'PLAYING' && this.game) {
-      void this.runForfeit(seat, session.playerId);
+      return this.runForfeit(seat, session.playerId);
     }
+    this.dropSession(seat);
+    return null;
   }
 }

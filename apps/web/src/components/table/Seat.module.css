@@ -222,3 +222,12 @@
     display: none;
   }
 }
+
+.actionable {
+  cursor: pointer;
+}
+
+.actionable:hover {
+  border-color: var(--gold);
+}
+

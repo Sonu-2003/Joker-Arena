@@ -2,6 +2,35 @@
 
 **Version:** 0.1.0 · **Updated:** 2026-12-06
 
+## 2026-12-06 — Phase 3 completed: live multiplayer end-to-end
+
+### Added — client integration (`@jokers-table/web`)
+
+- Lobby screen consumes the live roster: server ready flags, host-only start, automatic move to the
+  table when the deal starts.
+- Table screen is fully server-driven from the redacted snapshot (mock deal removed): deck/hand
+  draws, match/discard choices from server `pending`, drawn-card display, forfeit, eliminations,
+  game-over result.
+- Provider tracks roster, latest snapshot, seat, and host; `act()` helper sends intents with fresh
+  idempotency keys.
+
+### Fixed — transport, server hardening, deployment (found via live `wrangler dev` testing)
+
+- Client: `http(s)` → `ws(s)` URL normalisation; connect resolves on admission only.
+- Server: `WELCOME.isHost`; late-joiner roster sync; READY spoofing, duplicate JOIN, non-host start,
+  and malformed-JSON rejection; host promotion on lobby leave; disconnect-forfeit state broadcast;
+  8-character room codes; creation seat-count honoured; DO room code from request URL.
+- Durable Object: return the client socket (not the accepted server socket) in the 101 response;
+  attach hub clients synchronously instead of on `open`.
+- `wrangler.toml`: `[assets] run_worker_first = ["/api/*"]` so SPA routes serve the app.
+
+### Tests & live verification
+
+- `npm test` — **79/79 pass** (60 engine + 19 server).
+- `npm run typecheck`, `npm run build`, `npx wrangler deploy --dry-run` — pass.
+- Live E2E (real Worker + DO, 3 WebSocket clients): room creation, join/ready/start, redaction,
+  invalid-turn rejection, two complete games to `GAME_OVER`, disconnect/reconnect — **passed**.
+
 ## 2026-12-06 — Phase 3 complete: Joker's Table rules engine
 
 ### Added — `@jokers-table/engine` (`packages/engine`)

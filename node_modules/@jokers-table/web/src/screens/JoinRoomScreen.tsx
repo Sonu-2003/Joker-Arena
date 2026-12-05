@@ -6,6 +6,7 @@ import { Icon } from '../components/ui/Icon';
 import { formatRoomCode } from '../lib/table';
 import { readRoomMeta, saveRoomMeta } from '../lib/room';
 import { useProfile } from '../state/profile';
+import { useMultiplayer } from '../state/multiplayer';
 import { useToast } from '../state/toast';
 import styles from './RoomScreen.module.css';
 import joinStyles from './JoinRoomScreen.module.css';
@@ -14,6 +15,7 @@ export function JoinRoomScreen() {
   const { profile, update } = useProfile();
   const { navigate } = useRouter();
   const { notify } = useToast();
+  const { joinRoom } = useMultiplayer();
 
   const [code, setCode] = useState(() => {
     const fromQuery = new URLSearchParams(window.location.search).get('code') ?? '';
@@ -44,7 +46,7 @@ export function JoinRoomScreen() {
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanedName = name.trim();
     let invalid = false;
@@ -75,13 +77,18 @@ export function JoinRoomScreen() {
         seats: 8,
         spectators: false,
         voice: false,
-        host: 'Mara Voss',
+        host: 'Host',
         createdAt: Date.now(),
       });
     }
 
-    notify('Seat found. Welcome to the lobby.');
-    navigate(`/lobby/${code}`);
+    try {
+      await joinRoom(code, cleanedName);
+      notify('Seat found. Welcome to the lobby.');
+      navigate(`/lobby/${code}`);
+    } catch (joinError) {
+      setError(joinError instanceof Error ? joinError.message : 'The seat could not be joined.');
+    }
   };
 
   return (
@@ -141,8 +148,8 @@ export function JoinRoomScreen() {
             <div className={styles.notice}>
               <Icon name="lock" size={16} />
               <p>
-                This is a frontend preview. Entering a code opens a local sample lobby — no players
-                are contacted and no invitation is checked.
+                Rooms are invite-only. Joining connects you to the Joker&apos;s Table server, where
+                the host seats players and starts the deal when everyone is ready.
               </p>
             </div>
 

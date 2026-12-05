@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useRouter } from '../app/router';
 import { Avatar } from '../components/avatars/Avatar';
 import { Button, IconButton } from '../components/ui/Button';
@@ -6,10 +6,10 @@ import { Icon } from '../components/ui/Icon';
 import { Switch } from '../components/ui/Switch';
 import { PlayerStatusPill } from '../components/table/PlayerStatus';
 import type { Player } from '../data/mockTable';
-import { LOBBY_GUESTS } from '../data/mockTable';
 import { copyText } from '../lib/storage';
 import { cx } from '../lib/cx';
 import { inviteText, readRoomMeta } from '../lib/room';
+import { useMultiplayer, type LobbyPlayer } from '../state/multiplayer';
 import { useProfile } from '../state/profile';
 import { useToast } from '../state/toast';
 import styles from './LobbyScreen.module.css';
@@ -46,7 +46,7 @@ function SeatTile({ player, isYou = false }: SeatTileProps) {
             {isYou ? <span className={styles.youBadge}>You</span> : null}
           </div>
           <p className={styles.seatSource}>
-            {isYou ? 'This browser session' : 'Preview guest — no connection'}
+            {isYou ? 'This browser · connected' : 'Connected at this table'}
           </p>
         </div>
       </div>
@@ -66,33 +66,75 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
   const { profile } = useProfile();
   const { navigate } = useRouter();
   const { notify } = useToast();
+  const { status, phase, error, send, isHost, seat, players } = useMultiplayer();
+  const startedRef = useRef(false);
   const meta = useMemo(() => readRoomMeta(code), [code]);
 
-  const [ready, setReady] = useState(true);
+  const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const seats = meta?.seats ?? 8;
+  const capacity = meta?.seats ?? 8;
   const roomName = meta?.name ?? 'The back room';
-  const hostName = meta?.host ?? profile.name;
-  const youAreHost = hostName === profile.name;
-  const you: Player = {
-    id: 'you',
-    name: profile.name,
-    sigilSeed: profile.sigilSeed,
-    cardCount: 0,
-    status: ready ? 'ready' : 'waiting',
-    isHost: youAreHost,
-    isYou: true,
-    voice: 'off',
-    connected: true,
+  const connected = status === 'connected' && seat !== null;
+  // Before admission (direct visit) show only this browser's placeholder seat.
+  const roster: readonly LobbyPlayer[] = players.length > 0
+    ? players
+    : [{ seat: seat ?? -1, name: profile.name, ready, isHost }];
+  const youAreHost = isHost || (seat === null && meta?.host === profile.name);
+  const hostName = roster.find((player) => player.isHost)?.name ?? meta?.host ?? 'the host';
+  const occupied = roster.length;
+  const openSeats = Math.max(0, capacity - occupied);
+  const allReady = occupied >= 3 && roster.every((player) => player.ready);
+
+  // Keep the switch in step with the server-broadcast ready flag for my seat.
+  useEffect(() => {
+    const me = players.find((player) => player.seat === seat);
+    if (me) setReady(me.ready);
+  }, [players, seat]);
+
+  // The host's START deals the game; everyone is moved to the table together.
+  useEffect(() => {
+    if (phase === 'playing' && !startedRef.current) {
+      startedRef.current = true;
+      navigate(`/table/${code}`);
+    }
+  }, [phase, code, navigate]);
+
+  const toggleReady = (next: boolean) => {
+    setReady(next);
+    if (seat !== null) {
+      send({ type: 'READY', requestId: crypto.randomUUID(), seat, ready: next });
+    }
   };
 
-  const guestList = LOBBY_GUESTS.slice(0, Math.max(0, seats - 1));
-  const guests = guestList.map((guest, index) =>
-    !youAreHost && index === 0 ? { ...guest, isHost: true } : guest,
-  );
-  const occupied = 1 + guests.length;
-  const openSeats = Math.max(0, seats - occupied);
+  const startGame = () => {
+    if (!youAreHost || !allReady) return;
+    send({ type: 'START', requestId: crypto.randomUUID() });
+  };
+
+  const leaveLobby = () => {
+    if (seat !== null) {
+      send({ type: 'LEAVE', requestId: crypto.randomUUID(), seat });
+    }
+  };
+
+  const tiles = roster.map((player) => {
+    const isYou = seat !== null ? player.seat === seat : player.name === profile.name;
+    const tile: Player = {
+      id: `seat-${player.seat}`,
+      name: player.name,
+      sigilSeed: isYou
+        ? profile.sigilSeed
+        : player.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'guest',
+      cardCount: 0,
+      status: player.ready ? 'ready' : 'waiting',
+      isHost: player.isHost,
+      isYou,
+      voice: 'off',
+      connected: true,
+    };
+    return { tile, isYou };
+  });
 
   const copyInvite = async () => {
     const ok = await copyText(inviteText(code));
@@ -109,7 +151,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
     <div className={styles.lobby}>
       <div className={styles.top}>
         <div className={styles.heading}>
-          <Link to="/" className={styles.backLink}>
+          <Link to="/" className={styles.backLink} onClick={leaveLobby}>
             <Icon name="arrowLeft" size={14} />
             Leave lobby
           </Link>
@@ -139,8 +181,18 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
       <div className={styles.previewBanner} role="note">
         <span className={styles.bannerDot} aria-hidden="true" />
         <p>
-          <strong>Preview lobby.</strong> Guests below are illustrative mock players. Nothing here
-          connects to a network or a real game.
+          {connected ? (
+            <>
+              <strong>Live lobby.</strong> You are seat {(seat ?? 0) + 1}
+              {youAreHost ? ' · you host this table' : ''}. Share the code — the deal starts when
+              at least three players are seated and everyone is ready.
+            </>
+          ) : (
+            <>
+              <strong>Not connected yet.</strong> Open a room or join with a code to take a live
+              seat at this table.
+            </>
+          )}
         </p>
       </div>
 
@@ -151,14 +203,13 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               The guest list
             </h2>
             <span className={styles.seatCount}>
-              {occupied} of {seats} seats
+              {occupied} of {capacity} seats
             </span>
           </div>
 
           <div className={styles.seatGrid}>
-            <SeatTile player={you} isYou />
-            {guests.map((guest) => (
-              <SeatTile key={guest.id} player={guest} />
+            {tiles.map(({ tile, isYou }) => (
+              <SeatTile key={tile.id} player={tile} isYou={isYou} />
             ))}
             {Array.from({ length: openSeats }, (_, index) => (
               <article key={`open-${index}`} className={cx(styles.seatTile, styles.openTile)}>
@@ -196,7 +247,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               <div>
                 <dt>Players</dt>
                 <dd>
-                  {occupied} / {seats}
+                  {occupied} / {capacity}
                 </dd>
               </div>
               <div>
@@ -209,7 +260,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               </div>
               <div>
                 <dt>Voice</dt>
-                <dd>{meta?.voice ? 'Enabled' : 'Muted preview'}</dd>
+                <dd>{meta?.voice ? 'Reserved' : 'Off'}</dd>
               </div>
               <div>
                 <dt>Spectators</dt>
@@ -221,8 +272,8 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               <Switch
                 label="I'm ready"
                 checked={ready}
-                onChange={setReady}
-                hint="Your seat shows ready to the host."
+                onChange={toggleReady}
+                hint="Your seat shows ready to everyone at the table."
               />
             </div>
 
@@ -230,12 +281,16 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               size="lg"
               iconRight="play"
               full
-              onClick={() => navigate(`/table/${code}`)}
+              disabled={!youAreHost || !allReady}
+              onClick={startGame}
             >
-              Start preview table
+              {youAreHost ? 'Start the table' : 'Waiting for the host'}
             </Button>
             <p className={styles.startHint}>
-              The table opens with a fixed mock deal. No rules or opponents are simulated.
+              {error ??
+                (allReady
+                  ? 'Everyone is ready — the host can deal the table.'
+                  : 'The deal starts when at least three players are seated and everyone is ready.')}
             </p>
 
             <Button variant="ghost" size="sm" full iconLeft="copy" onClick={copyInvite}>
@@ -250,13 +305,13 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
             <div>
               <p className={styles.noteTitle}>A note on the room</p>
               <p className={styles.noteBody}>
-                Room settings are kept in this browser session only. Refreshing the page keeps the
-                preview; closing the tab clears the invitation.
+                Seats and ready flags live on the server. Refreshing the lobby takes a new open
+                seat; once the deal starts, closing the tab forfeits your seat.
               </p>
             </div>
           </div>
 
-          <Link to="/" className={styles.leaveLink}>
+          <Link to="/" className={styles.leaveLink} onClick={leaveLobby}>
             <Icon name="arrowLeft" size={13} />
             Leave the lobby
           </Link>
