@@ -1,7 +1,10 @@
-# Engine Status — Phase 3 (Rules Engine)
+# Engine Status — Phase 3 (Rules Engine) and v2 redesign
 
-**Status:** complete and verified — 60/60 engine unit tests green, workspace typecheck green, production build green.
-**Version:** 0.1 · **Updated:** 2026-12-06
+**Status:** v1 (Phase 3) complete and verified. The v2 ruleset core is in progress behind an isolated
+namespace: Batch 1 complete, Batch 2 partially complete. Engine suite 86/86 green; server suite 19/19
+green; engine typecheck green. Server typecheck retains a
+pre-existing missing `@cloudflare/workers-types` baseline failure.
+**Version:** 0.1 · **Updated:** 2026-12-07
 
 ## Scope
 
@@ -22,6 +25,32 @@ victory, restart, events, validation, and redaction. The UI owns presentation on
 | `src/engine.ts` | `createGame`, `reduce`, `restartGame`, turn resolution, victory/coda, forfeit, events |
 | `src/redact.ts` | Private/public redaction for a client view and event stream |
 | `src/index.ts` | Public engine API |
+
+### v2 ruleset core (in progress)
+
+| Module | Responsibility |
+|---|---|
+| `src/v2/v2types.ts` | Namespace-isolated v2 state, action, event, phase and error contracts |
+| `src/v2/v2state.ts` | State factory surface (`createV2Game`) |
+| `src/v2/v2engine.ts` | Deterministic v2 reducer, core phases, ability and claim/challenge mechanics, victory/Showdown entry |
+| `src/v2/v2invariants.ts` | v2 server-bug invariant checks |
+| `src/v2/index.ts` | v2 public entry surface (not re-exported from the v1 `src/index.ts`) |
+
+### v2 completion status
+
+- **Batch 1 — foundation:** complete. Types, state factory, deterministic reducer, core phases,
+  invariants and eight foundation tests.
+- **Batch 2 — abilities:** complete for the current scope. Ace, King, Queen and Jack implemented with
+  Resolve costs and five ability tests; `enterShowdown()` clears `state.pending`.
+- **Batch 2 — claims and challenges:** complete. Pre-draw `KEEP` / `DISCARD` / `DISCARD_TARGET` claims
+  (1 Influence, max one per turn), paid challenges (1 Influence, one per claimant per claim per turn),
+  judgment at resolution completion using the final action, Resolve/Influence caps and floors, and
+  voiding on game end or claimant elimination; thirteen tests.
+- **Verification:** engine 86/86, server 19/19, engine typecheck green.
+- **Known issue:** server typecheck fails on the missing `@cloudflare/workers-types` type library
+  (pre-existing baseline; not introduced by v2).
+- **Pending:** negotiation, random events, showdown resolution, remaining Batch 2 work and Batch 3
+  verification.
 
 ## Resolved rulings (from `docs/specs/rules.md`)
 
@@ -47,4 +76,6 @@ victory, restart, events, validation, and redaction. The UI owns presentation on
 
 ## Next phase
 
-Phase 4 — local table with bots (milestones M2) — uses this engine and replaces the mock table state.
+Complete the remaining v2 Batch 2 mechanics (negotiation, random events, showdown resolution),
+then Batch 3 verification. Phase 4 — local table with bots (milestones M2) — remains not started and
+will use this engine.

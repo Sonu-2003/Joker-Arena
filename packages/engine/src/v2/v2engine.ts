@@ -1,0 +1,1069 @@
+/**
+ * v2 ruleset engine core for Joker's Table.
+ *
+ * Implements the approved v2.2 gameplay baseline behind the namespace-isolated
+ * `V2GameState` / `V2Action` surface: deterministic creation and dealing, the
+ * core turn/phase flow, retained actions, victory handling including Final
+ * Showdown entry, and invariant-checked commits.
+ */
+
+import { SEAT_COUNT, activeSeats, createSeats, dealGame, nextSeatIndex } from '../deal.js';
+import { findMatchingCards, isJoker, JOKER_ID, type CardId } from '../cards.js';
+import { commitSeed, generateSeed, normalizeSeed, SeededRng, toHex } from '../rng.js';
+import { assertV2Invariants } from './v2invariants.js';
+import type {
+  V2Action,
+  V2AbilityId,
+  V2ActiveClaim,
+  V2CreateGameInput,
+  V2CreateGameResult,
+  V2DiscardEntry,
+  V2EndReason,
+  V2ErrorCode,
+  V2EventType,
+  V2GameConfig,
+  V2GameError,
+  V2GameEvent,
+  V2GameState,
+  V2ReduceOptions,
+  V2ReduceResult,
+} from './v2types.js';
+import {
+  V2_CHALLENGE_COST,
+  V2_CLAIM_COST,
+  V2_FALSE_CLAIM_INFLUENCE_PENALTY,
+  V2_MAX_INFLUENCE,
+  V2_MAX_RESOLVE,
+  V2_RULESET_ID,
+  V2_START_INFLUENCE,
+  V2_START_RESOLVE,
+  V2_TRUE_CLAIM_RESOLVE_GAIN,
+} from './v2types.js';
+
+const PRESENTATION_GRACE_SECONDS = 3;
+
+const DEFAULT_CONFIG = {
+  minPlayers: 4,
+  maxPlayers: 8,
+  turnSeconds: 45,
+  jokerSeeding: true,
+} satisfies V2GameConfig;
+
+const V2_ABILITY_COSTS: Record<V2AbilityId, number> = {
+  ACE: 1,
+  KING: 2,
+  QUEEN: 1,
+  JACK: 1,
+};
+export { V2_ABILITY_COSTS };
+
+type DeepMutable<T> = T extends readonly (infer U)[]
+  ? DeepMutable<U>[]
+  : T extends object
+    ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+    : T;
+
+type V2Draft = DeepMutable<V2GameState>;
+
+class Recorder {
+  private next: number;
+  readonly events: V2GameEvent[] = [];
+
+  constructor(state: V2GameState) {
+    this.next = state.eventSeq + 1;
+  }
+
+  emit(type: V2EventType, visibility: 'PUBLIC' | 'PRIVATE', seat: number | null, payload: Record<string, unknown>): void {
+    this.events.push({ seq: this.next, type, visibility, seat, payload });
+    this.next += 1;
+  }
+
+  get lastSeq(): number {
+    return this.next - 1;
+  }
+}
+
+class Rejection extends Error {
+  readonly code: V2ErrorCode;
+
+  constructor(code: V2ErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function rejection(code: V2ErrorCode, message: string): V2GameError {
+  return { code, message };
+}
+
+function draftOf(state: V2GameState): V2Draft {
+  return structuredClone(state) as V2Draft;
+}
+
+function seatAt(state: V2Draft, seatIndex: number) {
+  const seat = state.seats[seatIndex];
+  if (!seat) throw new Error(`Missing seat ${seatIndex}`);
+  return seat;
+}
+
+function deadline(now: number, config: V2GameConfig): number {
+  return now + (config.turnSeconds + PRESENTATION_GRACE_SECONDS) * 1000;
+}
+
+function nextActive(state: V2Draft, from: number): number {
+  return nextSeatIndex(from, (seat) => seat.status === 'ACTIVE', state.seats);
+}
+
+function removeCard(hand: CardId[], cardId: CardId): boolean {
+  const index = hand.indexOf(cardId);
+  if (index === -1) return false;
+  hand.splice(index, 1);
+  return true;
+}
+
+function pushDiscard(
+  state: V2Draft,
+  cardId: CardId,
+  fromSeat: number,
+  reason: V2DiscardEntry['reason'],
+  at: number,
+  pairId: string | null,
+): void {
+  state.discard.push({ cardId, fromSeat, reason, at, pairId });
+}
+
+function eliminateSeat(
+  state: V2Draft,
+  seatIndex: number,
+  reason: 'ZERO_CARDS' | 'JOKER_TAKEN' | 'FORFEIT',
+  recorder: Recorder,
+  at: number,
+): CardId[] {
+  const seat = seatAt(state, seatIndex);
+  const discarded = [...seat.hand];
+  for (const cardId of discarded) {
+    pushDiscard(state, cardId, seatIndex, reason === 'FORFEIT' ? 'FORFEIT' : 'ELIMINATION', at, null);
+  }
+  seat.hand = [];
+  seat.status = reason === 'FORFEIT' ? 'LEFT' : 'ELIMINATED';
+  seat.eliminatedAt = at;
+  seat.eliminationReason = reason;
+  if (state.jokerHolderSeat === seatIndex) state.jokerHolderSeat = null;
+
+  if (state.claim) {
+    const challengerIndex = state.claim.challengers.indexOf(seatIndex);
+    if (challengerIndex !== -1) state.claim.challengers.splice(challengerIndex, 1);
+  }
+
+  recorder.emit('PLAYER_ELIMINATED', 'PUBLIC', null, {
+    seat: seatIndex,
+    reason,
+    discardedCards: discarded,
+  });
+  return discarded;
+}
+
+function revealedHands(state: V2Draft): Array<{ seat: number; status: string; hand: CardId[] }> {
+  return state.seats
+    .filter((seat) => seat.status !== 'EMPTY')
+    .map((seat) => ({ seat: seat.seatIndex, status: seat.status, hand: [...seat.hand] }));
+}
+
+function gameOverPayload(state: V2Draft): Record<string, unknown> {
+  return {
+    winnerSeat: state.winnerSeat,
+    reason: state.endReason,
+    hands: revealedHands(state),
+    jokerHolderSeat: state.jokerHolderSeat,
+    seed: state.seed,
+  };
+}
+
+/**
+ * Voids a live claim without judging it (game over, showdown entry, claimant
+ * elimination). The claim declaration and challenge Influence are not refunded.
+ */
+function voidClaim(state: V2Draft, recorder: Recorder, reason: string): void {
+  const claim = state.claim;
+  if (!claim) return;
+  const claimantSeat = state.seats.find((seat) => seat.playerId === claim.playerId)?.seatIndex ?? null;
+  state.claim = null;
+  recorder.emit('CLAIM_JUDGED', 'PUBLIC', null, {
+    claimId: claim.claimId,
+    seat: claimantSeat,
+    type: claim.type,
+    cardId: claim.cardId,
+    outcome: 'VOID',
+    reason,
+    challengers: [...claim.challengers],
+  });
+}
+
+/**
+ * Judges the live claim against the final resolution, as required by v2.2 §2.5.
+ * The claim is judged after abilities have altered the resolution and after the
+ * claimant's zero-card elimination check, but before victory/turn advancement.
+ */
+function judgeClaim(state: V2Draft, recorder: Recorder, at: number): void {
+  const claim = state.claim;
+  if (!claim) return;
+
+  const claimant = state.seats.find((seat) => seat.playerId === claim.playerId);
+  if (
+    !claimant ||
+    claimant.status !== 'ACTIVE' ||
+    state.phase === 'GAME_OVER' ||
+    state.phase.startsWith('SHOWDOWN')
+  ) {
+    voidClaim(state, recorder, 'NOT_ACTIVE');
+    return;
+  }
+
+  state.claim = null;
+
+  const recentDiscards = state.discard.slice(claim.discardStart);
+  const drawnCard = claim.drawnCard;
+  let truthful: boolean;
+  if (claim.type === 'KEEP') {
+    truthful = drawnCard !== null && claimant.hand.includes(drawnCard);
+  } else if (claim.type === 'DISCARD') {
+    truthful =
+      drawnCard !== null &&
+      recentDiscards.some((entry) => entry.cardId === drawnCard && entry.fromSeat === claimant.seatIndex);
+  } else {
+    truthful =
+      claim.cardId !== null &&
+      recentDiscards.some((entry) => entry.cardId === claim.cardId && entry.fromSeat === claimant.seatIndex);
+  }
+
+  const claimantResolveBefore = claimant.resources.resolve;
+  const claimantInfluenceBefore = claimant.resources.influence;
+  const challengerDeltas: Array<{ seat: number; influenceBefore: number; influenceAfter: number }> = [];
+
+  if (truthful) {
+    claimant.resources.resolve = Math.min(
+      V2_MAX_RESOLVE,
+      claimant.resources.resolve + V2_TRUE_CLAIM_RESOLVE_GAIN,
+    );
+    // The challenge cost (V2_CHALLENGE_COST) was already paid at declaration and
+    // is not refunded, but v2.2 §2.4/L-4 define no additional judgment-time
+    // penalty for a challenger on a proven-true claim.
+    for (const seatIndex of claim.challengers) {
+      const challenger = state.seats[seatIndex];
+      if (!challenger || challenger.status !== 'ACTIVE') continue;
+      challengerDeltas.push({
+        seat: seatIndex,
+        influenceBefore: challenger.resources.influence,
+        influenceAfter: challenger.resources.influence,
+      });
+    }
+  } else {
+    claimant.resources.influence = Math.max(
+      0,
+      claimant.resources.influence - V2_FALSE_CLAIM_INFLUENCE_PENALTY,
+    );
+    for (const seatIndex of claim.challengers) {
+      const challenger = state.seats[seatIndex];
+      if (!challenger || challenger.status !== 'ACTIVE') continue;
+      const before = challenger.resources.influence;
+      challenger.resources.influence = Math.min(V2_MAX_INFLUENCE, challenger.resources.influence + 1);
+      challengerDeltas.push({ seat: seatIndex, influenceBefore: before, influenceAfter: challenger.resources.influence });
+    }
+  }
+
+  recorder.emit('CLAIM_JUDGED', 'PUBLIC', null, {
+    claimId: claim.claimId,
+    seat: claimant.seatIndex,
+    type: claim.type,
+    cardId: claim.cardId,
+    drawnCard,
+    truthful,
+    outcome: truthful ? 'TRUE' : 'FALSE',
+    at,
+    claimantResolve: { before: claimantResolveBefore, after: claimant.resources.resolve },
+    claimantInfluence: { before: claimantInfluenceBefore, after: claimant.resources.influence },
+    challengers: challengerDeltas,
+  });
+}
+
+function endGame(
+  state: V2Draft,
+  recorder: Recorder,
+  winnerSeat: number | null,
+  reason: V2EndReason,
+): void {
+  if (state.phase === 'GAME_OVER') return;
+
+  if (winnerSeat !== null && state.drawn && state.drawn.cardId !== JOKER_ID) {
+    seatAt(state, winnerSeat).hand.push(state.drawn.cardId);
+    state.drawn = null;
+  }
+
+  voidClaim(state, recorder, 'GAME_OVER');
+  state.phase = 'GAME_OVER';
+  state.status = reason === 'ABANDONED' ? 'ABANDONED' : 'FINISHED';
+  state.winnerSeat = winnerSeat;
+  state.endReason = reason;
+  state.pending = null;
+  state.deadlineAt = null;
+  recorder.emit('GAME_OVER', 'PUBLIC', null, gameOverPayload(state));
+}
+
+function enterShowdown(state: V2Draft, recorder: Recorder): void {
+  if (state.phase === 'GAME_OVER' || state.phase.startsWith('SHOWDOWN')) return;
+  const active = activeSeats(state.seats);
+  if (active.length !== 2) return;
+  voidClaim(state, recorder, 'SHOWDOWN');
+  const contenders = active.map((seat) => seat.seatIndex);
+  state.phase = 'SHOWDOWN_SETUP';
+  state.showdown = { contenders, secretChoices: {} };
+  state.pending = null;
+  recorder.emit('SHOWDOWN_STARTED', 'PUBLIC', null, {
+    contenders,
+    jokerHolderSeat: state.jokerHolderSeat,
+    turnNumber: state.turnNumber,
+  });
+}
+
+/**
+ * Terminal-victory check for the approved v2.2 rules: an empty active field
+ * resolves as a draw, a single remaining contender resolves through the survival
+ * path, and two contenders transition into the Final Showdown.
+ */
+function checkVictory(state: V2Draft, recorder: Recorder): boolean {
+  if (state.phase === 'GAME_OVER') return true;
+
+  const active = activeSeats(state.seats);
+
+  if (active.length === 0) {
+    endGame(state, recorder, null, 'DRAW');
+    return true;
+  }
+
+  if (active.length === 1) {
+    const winner = active[0];
+    if (!winner) return false;
+
+    if (winner.hand.includes(JOKER_ID)) {
+      state.jokerHolderSeat = winner.seatIndex;
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      return true;
+    }
+
+    const deckIndex = state.deck.indexOf(JOKER_ID);
+    if (deckIndex !== -1) {
+      state.deck.splice(deckIndex, 1);
+      seatAt(state, winner.seatIndex).hand.push(JOKER_ID);
+      state.jokerHolderSeat = winner.seatIndex;
+      recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
+        fromSeat: null,
+        toSeat: winner.seatIndex,
+        reason: 'CODA',
+      });
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      return true;
+    }
+
+    for (const seat of state.seats) {
+      if (seat.seatIndex === winner.seatIndex) continue;
+      const jokerIndex = seat.hand.indexOf(JOKER_ID);
+      if (jokerIndex === -1) continue;
+      seat.hand.splice(jokerIndex, 1);
+      seatAt(state, winner.seatIndex).hand.push(JOKER_ID);
+      state.jokerHolderSeat = winner.seatIndex;
+      recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
+        fromSeat: seat.seatIndex,
+        toSeat: winner.seatIndex,
+        reason: 'CODA',
+      });
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      return true;
+    }
+
+    endGame(state, recorder, null, 'DRAW');
+    return true;
+  }
+
+  if (active.length === 2) {
+    enterShowdown(state, recorder);
+    return false;
+  }
+
+  return false;
+}
+
+function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
+  const from = state.activeSeat;
+  const next = nextActive(state, from);
+  if (next === -1) {
+    checkVictory(state, recorder);
+    if (state.phase !== 'GAME_OVER') endGame(state, recorder, null, 'DRAW');
+    return;
+  }
+
+  recorder.emit('TURN_ENDED', 'PUBLIC', null, { seat: from, nextSeat: next });
+
+  if (next <= from) state.round += 1;
+  state.activeSeat = next;
+  state.turnNumber += 1;
+  state.source = state.deck.length > 0 ? 'DECK' : 'HAND';
+  state.phase = state.deck.length > 0 ? 'AWAITING_DRAW' : 'AWAITING_TARGET';
+  state.drawn = null;
+  state.pending = null;
+  state.deadlineAt = deadline(at, state.config);
+
+  recorder.emit('TURN_STARTED', 'PUBLIC', null, {
+    seat: next,
+    source: state.source,
+    deadlineAt: state.deadlineAt,
+    turnNumber: state.turnNumber,
+  });
+}
+
+function afterDiscard(state: V2Draft, recorder: Recorder, at: number): void {
+  const seat = seatAt(state, state.activeSeat);
+  if (seat.hand.length === 0) {
+    eliminateSeat(state, seat.seatIndex, 'ZERO_CARDS', recorder, at);
+  }
+  judgeClaim(state, recorder, at);
+  if (checkVictory(state, recorder)) return;
+  if (state.phase === 'GAME_OVER') return;
+  if (state.phase.startsWith('SHOWDOWN')) return;
+  startNextTurn(state, recorder, at);
+}
+
+function discardPair(
+  state: V2Draft,
+  seatIndex: number,
+  drawnCard: CardId,
+  chosenCard: CardId,
+  recorder: Recorder,
+  at: number,
+): void {
+  const seat = seatAt(state, seatIndex);
+  if (!removeCard(seat.hand, chosenCard)) throw new Error('Chosen match left the hand');
+
+  const pairId = `pair-${state.turnNumber}-${state.version + 1}-${recorder.lastSeq + 1}`;
+  pushDiscard(state, drawnCard, seatIndex, 'MATCH', at, pairId);
+  pushDiscard(state, chosenCard, seatIndex, 'MATCH', at, pairId);
+  state.drawn = null;
+
+  recorder.emit('MATCH_DISCARDED', 'PUBLIC', null, {
+    seat: seatIndex,
+    drawnCard,
+    chosenCard,
+    pairId,
+  });
+
+  afterDiscard(state, recorder, at);
+}
+
+function resolveNormalDraw(
+  state: V2Draft,
+  seatIndex: number,
+  drawnCard: CardId,
+  recorder: Recorder,
+  at: number,
+): void {
+  const hand = seatAt(state, seatIndex).hand;
+  const matches = findMatchingCards(hand, drawnCard);
+
+  if (matches.length === 0) {
+    state.phase = 'AWAITING_DISCARD';
+    state.pending = {
+      type: 'DISCARD',
+      options: [...hand.filter((cardId) => !isJoker(cardId)), drawnCard],
+    };
+    return;
+  }
+
+  const firstMatch = matches[0];
+  if (matches.length === 1 && firstMatch !== undefined) {
+    discardPair(state, seatIndex, drawnCard, firstMatch, recorder, at);
+    return;
+  }
+
+  state.phase = 'AWAITING_MATCH';
+  state.pending = { type: 'MATCH', options: matches };
+}
+
+function openJokerDiscard(state: V2Draft, seatIndex: number, recorder: Recorder, at: number): void {
+  const hand = seatAt(state, seatIndex).hand;
+  const options = hand.filter((cardId) => !isJoker(cardId));
+  if (options.length === 0) {
+    judgeClaim(state, recorder, at);
+    startNextTurn(state, recorder, at);
+    return;
+  }
+  state.phase = 'AWAITING_DISCARD';
+  state.pending = { type: 'DISCARD', options };
+}
+
+function drawFromDeck(state: V2Draft, seatIndex: number, recorder: Recorder, at: number): void {
+  const card = state.deck.pop();
+  if (card === undefined) throw new Error('Deck draw on an empty deck');
+  state.drawn = { cardId: card, from: 'DECK', targetSeat: null };
+  if (state.claim) state.claim.drawnCard = card;
+
+  recorder.emit('CARD_DRAWN', 'PRIVATE', seatIndex, {
+    cardId: card,
+    from: 'DECK',
+    targetSeat: null,
+    deckCount: state.deck.length,
+  });
+
+  if (!isJoker(card)) {
+    resolveNormalDraw(state, seatIndex, card, recorder, at);
+    return;
+  }
+
+  seatAt(state, seatIndex).hand.push(card);
+  state.drawn = null;
+  state.jokerHolderSeat = seatIndex;
+
+  recorder.emit('JOKER_DRAWN', 'PUBLIC', null, {
+    seat: seatIndex,
+    previousHolderSeat: null,
+    source: 'DECK',
+  });
+
+  if (checkVictory(state, recorder)) return;
+  if (state.phase.startsWith('SHOWDOWN')) return;
+  openJokerDiscard(state, seatIndex, recorder, at);
+}
+
+function drawFromHand(
+  state: V2Draft,
+  seatIndex: number,
+  targetSeat: number,
+  recorder: Recorder,
+  at: number,
+  rng: SeededRng,
+): void {
+  const target = seatAt(state, targetSeat);
+  if (target.status !== 'ACTIVE') throw new Error('Target is not active');
+  if (targetSeat === seatIndex) throw new Error('Self-target');
+  if (target.hand.length === 0) throw new Error('Target has no cards');
+
+  const index = rng.nextInt(target.hand.length);
+  const card = target.hand[index];
+  if (card === undefined) throw new Error('Target hand index out of bounds');
+  target.hand.splice(index, 1);
+
+  state.drawn = { cardId: card, from: 'HAND', targetSeat };
+  if (state.claim) state.claim.drawnCard = card;
+
+  recorder.emit('CARD_DRAWN', 'PRIVATE', seatIndex, {
+    cardId: card,
+    from: 'HAND',
+    targetSeat,
+    targetHandCount: target.hand.length,
+  });
+
+  if (isJoker(card)) {
+    seatAt(state, seatIndex).hand.push(card);
+    state.drawn = null;
+    state.jokerHolderSeat = seatIndex;
+
+    recorder.emit('JOKER_DRAWN', 'PUBLIC', null, {
+      seat: seatIndex,
+      previousHolderSeat: targetSeat,
+      source: 'HAND',
+    });
+
+    eliminateSeat(state, targetSeat, 'JOKER_TAKEN', recorder, at);
+
+    if (checkVictory(state, recorder)) return;
+    if (state.phase.startsWith('SHOWDOWN')) return;
+    openJokerDiscard(state, seatIndex, recorder, at);
+    return;
+  }
+
+  if (target.hand.length === 0) {
+    eliminateSeat(state, targetSeat, 'ZERO_CARDS', recorder, at);
+  }
+
+  resolveNormalDraw(state, seatIndex, card, recorder, at);
+}
+
+function chooseMatch(
+  state: V2Draft,
+  seatIndex: number,
+  cardId: CardId,
+  recorder: Recorder,
+  at: number,
+): void {
+  const pending = state.pending;
+  const drawn = state.drawn;
+  if (!pending || pending.type !== 'MATCH' || !drawn) throw new Error('No match choice is pending');
+  if (!pending.options.includes(cardId)) throw new Error('Card is not a match option');
+
+  discardPair(state, seatIndex, drawn.cardId, cardId, recorder, at);
+}
+
+function chooseDiscard(
+  state: V2Draft,
+  seatIndex: number,
+  cardId: CardId,
+  recorder: Recorder,
+  at: number,
+): void {
+  const pending = state.pending;
+  if (!pending || pending.type !== 'DISCARD') throw new Error('No discard choice is pending');
+  if (!pending.options.includes(cardId)) throw new Error('Card is not a discard option');
+  if (isJoker(cardId)) throw new Error('The Joker cannot be discarded');
+
+  const seat = seatAt(state, seatIndex);
+  const drawn = state.drawn;
+
+  if (drawn && drawn.cardId === cardId) {
+    pushDiscard(state, cardId, seatIndex, 'NO_MATCH', at, null);
+    state.drawn = null;
+  } else {
+    if (!removeCard(seat.hand, cardId)) throw new Error('Discard left the hand');
+    if (drawn) seat.hand.push(drawn.cardId);
+    pushDiscard(state, cardId, seatIndex, 'NO_MATCH', at, null);
+    state.drawn = null;
+  }
+
+  recorder.emit('CARD_DISCARDED', 'PUBLIC', null, {
+    seat: seatIndex,
+    cardId,
+    reason: 'NO_MATCH',
+  });
+
+  afterDiscard(state, recorder, at);
+}
+
+function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: number): void {
+  const seat = seatAt(state, seatIndex);
+  const wasActive = state.activeSeat === seatIndex;
+  const wasClaimant = state.claim?.playerId === seat.playerId;
+  const heldJoker = seat.hand.includes(JOKER_ID);
+  let receiver = -1;
+
+  if (heldJoker) {
+    receiver = nextActive(state, seatIndex);
+    removeCard(seat.hand, JOKER_ID);
+    state.jokerHolderSeat = null;
+  }
+
+  eliminateSeat(state, seatIndex, 'FORFEIT', recorder, at);
+
+  if (wasClaimant) judgeClaim(state, recorder, at);
+
+  if (heldJoker) {
+    if (receiver === -1) {
+      state.drawn = { cardId: JOKER_ID, from: 'DECK', targetSeat: null };
+      endGame(state, recorder, null, 'ABANDONED');
+      return;
+    }
+    const receiverSeat = seatAt(state, receiver);
+    receiverSeat.hand.push(JOKER_ID);
+    state.jokerHolderSeat = receiver;
+    recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
+      fromSeat: seatIndex,
+      toSeat: receiver,
+      reason: 'FORFEIT',
+    });
+  }
+
+  if (activeSeats(state.seats).length === 0) {
+    endGame(state, recorder, null, 'ABANDONED');
+    return;
+  }
+
+  if (checkVictory(state, recorder)) return;
+
+  if (wasActive) startNextTurn(state, recorder, at);
+}
+
+function abilityCost(ability: V2AbilityId): number {
+  return ability === 'KING' ? 2 : 1;
+}
+
+function findAbilityCard(hand: readonly CardId[], ability: V2AbilityId): CardId | null {
+  const rank = ability.charAt(0);
+  const card = hand.find((cardId) => !isJoker(cardId) && cardId.startsWith(rank));
+  return card ?? null;
+}
+
+function consumeAbility(
+  state: V2Draft,
+  seatIndex: number,
+  ability: V2AbilityId,
+  recorder: Recorder,
+  at: number,
+): CardId | null {
+  const seat = seatAt(state, seatIndex);
+  const cardId = findAbilityCard(seat.hand, ability);
+  if (!cardId) return null;
+  if (!removeCard(seat.hand, cardId)) return null;
+  pushDiscard(state, cardId, seatIndex, 'ABILITY', at, null);
+  recorder.emit('ABILITY_USED', 'PUBLIC', null, { seat: seatIndex, ability, cardId });
+  return cardId;
+}
+
+function commit(state: V2GameState, draft: V2Draft, recorder: Recorder): V2ReduceResult {
+  draft.version = state.version + 1;
+  draft.eventSeq = recorder.lastSeq;
+  const next = draft as unknown as V2GameState;
+  assertV2Invariants(next);
+  return { ok: true, state: next, events: recorder.events };
+}
+
+export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
+  const now = input.now ?? 0;
+  const players = input.players;
+
+  if (players.length < DEFAULT_CONFIG.minPlayers || players.length > DEFAULT_CONFIG.maxPlayers) {
+    return { ok: false, error: { code: 'INVALID_CONFIG', message: 'A v2 table needs 4 to 8 players' } };
+  }
+
+  const config: V2GameConfig = { ...DEFAULT_CONFIG, ...input.config };
+  if (
+    config.minPlayers < 4 ||
+    config.maxPlayers > SEAT_COUNT ||
+    config.minPlayers > config.maxPlayers ||
+    ![30, 45, 60, 90].includes(config.turnSeconds)
+  ) {
+    return { ok: false, error: { code: 'INVALID_CONFIG', message: 'Invalid v2 table configuration' } };
+  }
+
+  let seed: Uint8Array;
+  try {
+    seed = normalizeSeed(input.seed ?? generateSeed());
+  } catch (error) {
+    return { ok: false, error: { code: 'INVALID_SEED', message: error instanceof Error ? error.message : 'Invalid seed' } };
+  }
+
+  let seats;
+  try {
+    const created = createSeats(players);
+    seats = created.map((seat) => ({
+      ...seat,
+      resources:
+        seat.status === 'EMPTY'
+          ? { resolve: 0, influence: 0 }
+          : { resolve: V2_START_RESOLVE, influence: V2_START_INFLUENCE },
+    }));
+  } catch (error) {
+    return { ok: false, error: { code: 'INVALID_PLAYERS', message: error instanceof Error ? error.message : 'Invalid players' } };
+  }
+
+  const rng = new SeededRng(seed);
+  let dealt;
+  try {
+    dealt = dealGame(seats, config, rng);
+  } catch (error) {
+    return { ok: false, error: { code: 'INVALID_PLAYERS', message: error instanceof Error ? error.message : 'Deal failed' } };
+  }
+
+  const source = dealt.deck.length > 0 ? 'DECK' : 'HAND';
+  const state: V2GameState = {
+    ruleset: V2_RULESET_ID,
+    schemaVersion: 2,
+    tableId: input.tableId ?? 'local-table',
+    status: 'PLAYING',
+    config,
+    seats: dealt.seats.map((seat) => ({
+      ...seat,
+      resources:
+        seat.status === 'EMPTY'
+          ? { resolve: 0, influence: 0 }
+          : { resolve: V2_START_RESOLVE, influence: V2_START_INFLUENCE },
+    })),
+    dealerSeat: dealt.dealerSeat,
+    firstSeat: dealt.firstSeat,
+    activeSeat: dealt.firstSeat,
+    round: 1,
+    turnNumber: 1,
+    phase: source === 'DECK' ? 'AWAITING_DRAW' : 'AWAITING_TARGET',
+    source,
+    deck: dealt.deck,
+    discard: [],
+    jokerHolderSeat: dealt.jokerHolderSeat === -1 ? null : dealt.jokerHolderSeat,
+    drawn: null,
+    pending: null,
+    claim: null,
+    showdown: null,
+    deadlineAt: deadline(now, config),
+    version: 0,
+    eventSeq: 0,
+    seed: toHex(seed),
+    seedCommit: commitSeed(seed),
+    rngCursor: rng.cursor,
+    winnerSeat: null,
+    endReason: null,
+    createdAt: now,
+  };
+
+  const recorder = new Recorder(state);
+  for (const seat of state.seats) {
+    if (seat.status !== 'EMPTY') {
+      recorder.emit('HAND_DEALT', 'PRIVATE', seat.seatIndex, { seat: seat.seatIndex, hand: [...seat.hand] });
+    }
+  }
+  recorder.emit('GAME_STARTED', 'PUBLIC', null, {
+    config,
+    dealerSeat: state.dealerSeat,
+    firstSeat: state.firstSeat,
+    seedCommit: state.seedCommit,
+  });
+  recorder.emit('TURN_STARTED', 'PUBLIC', null, {
+    seat: state.activeSeat,
+    source: state.source,
+    deadlineAt: state.deadlineAt,
+    turnNumber: state.turnNumber,
+  });
+
+  const started: V2GameState = { ...state, eventSeq: recorder.lastSeq };
+  try {
+    assertV2Invariants(started);
+  } catch (error) {
+    return {
+      ok: false,
+      error: { code: 'ILLEGAL_ACTION', message: error instanceof Error ? error.message : 'Start-game invariant failed' },
+    };
+  }
+  return { ok: true, state: started, events: recorder.events };
+}
+
+export function reduceV2(state: V2GameState, action: V2Action, options: V2ReduceOptions = {}): V2ReduceResult {
+  if (action.expectedVersion !== state.version) {
+    return { ok: false, error: { code: 'STALE_STATE', message: `Expected version ${state.version}` } };
+  }
+  if (state.phase === 'GAME_OVER') {
+    return { ok: false, error: { code: 'WRONG_PHASE', message: 'The game is over' } };
+  }
+
+  const actor = state.seats.find((seat) => seat.playerId === action.playerId);
+  if (!actor) {
+    return { ok: false, error: { code: 'NOT_IN_TABLE', message: 'Player is not at this table' } };
+  }
+  if (actor.status !== 'ACTIVE') {
+    return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'Eliminated players cannot act' } };
+  }
+
+  const at = options.now ?? 0;
+
+  try {
+    const draft = draftOf(state);
+    const recorder = new Recorder(state);
+    const seatIndex = draft.seats.find((seat) => seat.playerId === action.playerId)?.seatIndex;
+    if (seatIndex === undefined) {
+      return { ok: false, error: { code: 'NOT_IN_TABLE', message: 'Player is not at this table' } };
+    }
+
+    if (action.type === 'FORFEIT') {
+      forfeit(draft, seatIndex, recorder, at);
+      return commit(state, draft, recorder);
+    }
+
+    if (action.type === 'CHALLENGE') {
+      const claim = draft.claim;
+      if (!claim) {
+        return { ok: false, error: { code: 'WRONG_PHASE', message: 'No claim is open to challenge' } };
+      }
+      if (draft.phase.startsWith('SHOWDOWN')) {
+        return { ok: false, error: { code: 'WRONG_PHASE', message: 'Claims cannot be challenged during the showdown' } };
+      }
+      if (action.claimId !== undefined && action.claimId !== claim.claimId) {
+        return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'That claim is not open' } };
+      }
+      if (claim.playerId === action.playerId) {
+        return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'You cannot challenge your own claim' } };
+      }
+      if (claim.challengers.includes(seatIndex)) {
+        return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'You have already challenged this claim' } };
+      }
+      const challenger = seatAt(draft, seatIndex);
+      if (challenger.resources.influence < V2_CHALLENGE_COST) {
+        return { ok: false, error: { code: 'RESOURCE_EXHAUSTED', message: 'Not enough Influence to challenge' } };
+      }
+      challenger.resources.influence -= V2_CHALLENGE_COST;
+      const claimantSeat = draft.seats.find((seat) => seat.playerId === claim.playerId)?.seatIndex ?? null;
+      draft.claim = { ...claim, challengers: [...claim.challengers, seatIndex] };
+      recorder.emit('CHALLENGE', 'PUBLIC', null, {
+        claimId: claim.claimId,
+        challengerSeat: seatIndex,
+        claimantSeat,
+        influenceAfter: challenger.resources.influence,
+      });
+      return commit(state, draft, recorder);
+    }
+
+    if (draft.activeSeat !== seatIndex) {
+      return { ok: false, error: { code: 'NOT_YOUR_TURN', message: 'Wait for your turn' } };
+    }
+
+    const rng = new SeededRng(normalizeSeed(state.seed), state.rngCursor);
+
+    switch (action.type) {
+      case 'DRAW_FROM_DECK': {
+        if (state.phase !== 'AWAITING_DRAW') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'A deck draw is not legal now' } };
+        }
+        if (state.deck.length === 0) {
+          return { ok: false, error: { code: 'DECK_EMPTY', message: 'Draw from a hand instead' } };
+        }
+        drawFromDeck(draft, seatIndex, recorder, at);
+        break;
+      }
+      case 'DRAW_FROM_HAND': {
+        if (state.phase !== 'AWAITING_TARGET') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'A hand draw is not legal now' } };
+        }
+        if (state.deck.length > 0) {
+          return { ok: false, error: { code: 'DECK_NOT_EMPTY', message: 'Draw from the deck first' } };
+        }
+        const target = draft.seats[action.targetSeat];
+        if (!target || target.status !== 'ACTIVE' || target.seatIndex === seatIndex || target.hand.length === 0) {
+          return { ok: false, error: { code: 'TARGET_INVALID', message: 'Choose an active opponent with cards' } };
+        }
+        drawFromHand(draft, seatIndex, action.targetSeat, recorder, at, rng);
+        break;
+      }
+      case 'CHOOSE_MATCH': {
+        if (state.phase !== 'AWAITING_MATCH') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'There is no match to choose' } };
+        }
+        if (!state.pending || state.pending.type !== 'MATCH' || !state.pending.options.includes(action.cardId)) {
+          return { ok: false, error: { code: 'CARD_NOT_AN_OPTION', message: 'Choose one of the offered matches' } };
+        }
+        chooseMatch(draft, seatIndex, action.cardId, recorder, at);
+        break;
+      }
+      case 'CHOOSE_DISCARD': {
+        if (state.phase !== 'AWAITING_DISCARD') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'There is no discard to choose' } };
+        }
+        if (!state.pending || state.pending.type !== 'DISCARD' || !state.pending.options.includes(action.cardId)) {
+          return { ok: false, error: { code: 'CARD_NOT_AN_OPTION', message: 'Choose one of the offered discards' } };
+        }
+        if (isJoker(action.cardId)) {
+          return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'The Joker cannot be discarded' } };
+        }
+        chooseDiscard(draft, seatIndex, action.cardId, recorder, at);
+        break;
+      }
+      case 'DECLARE_CLAIM': {
+        if (draft.phase !== 'AWAITING_DRAW' && draft.phase !== 'AWAITING_TARGET') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'A claim can only be declared before the draw' } };
+        }
+        if (draft.claim) {
+          return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'A claim has already been declared this turn' } };
+        }
+        const claimType = action.claimType;
+        if (claimType !== 'KEEP' && claimType !== 'DISCARD' && claimType !== 'DISCARD_TARGET') {
+          return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'Unknown claim type' } };
+        }
+        const claimant = seatAt(draft, seatIndex);
+        if (claimant.resources.influence < V2_CLAIM_COST) {
+          return { ok: false, error: { code: 'RESOURCE_EXHAUSTED', message: 'Not enough Influence to declare a claim' } };
+        }
+        let cardId: CardId | null = null;
+        if (claimType === 'DISCARD_TARGET') {
+          if (!action.cardId) {
+            return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'Name the card you claim to discard' } };
+          }
+          if (!claimant.hand.includes(action.cardId)) {
+            return { ok: false, error: { code: 'CARD_NOT_IN_HAND', message: 'The claimed card is not in your hand' } };
+          }
+          if (isJoker(action.cardId)) {
+            return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'The Joker cannot be claimed for discard' } };
+          }
+          cardId = action.cardId;
+        }
+        claimant.resources.influence -= V2_CLAIM_COST;
+        const claim: DeepMutable<V2ActiveClaim> = {
+          claimId: `claim-${draft.turnNumber}-${state.version + 1}`,
+          playerId: action.playerId,
+          type: claimType,
+          cardId,
+          challengers: [],
+          discardStart: draft.discard.length,
+          drawnCard: null,
+        };
+        draft.claim = claim;
+        recorder.emit('CLAIM_MADE', 'PUBLIC', null, {
+          claimId: claim.claimId,
+          seat: seatIndex,
+          type: claimType,
+          cardId,
+          influenceAfter: claimant.resources.influence,
+        });
+        break;
+      }
+      case 'PLAY_ABILITY': {
+        const ability = action.ability;
+        const cost = abilityCost(ability);
+        const seat = seatAt(draft, seatIndex);
+        if (seat.resources.resolve < cost) {
+          return { ok: false, error: { code: 'RESOURCE_EXHAUSTED', message: 'Not enough Resolve to play the ability' } };
+        }
+        const consumed = consumeAbility(draft, seatIndex, ability, recorder, at);
+        if (!consumed) {
+          return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'The ability card is not available' } };
+        }
+        seat.resources.resolve -= cost;
+
+        if (ability === 'ACE') {
+          const drawn = draft.drawn;
+          if (draft.phase !== 'AWAITING_MATCH' || !drawn || !draft.pending || draft.pending.type !== 'MATCH') {
+            return { ok: false, error: { code: 'WRONG_PHASE', message: 'The Ace can only counter a pending match' } };
+          }
+          draft.phase = 'AWAITING_DISCARD';
+          draft.pending = {
+            type: 'DISCARD',
+            options: [...seatAt(draft, seatIndex).hand.filter((cardId) => !isJoker(cardId)), drawn.cardId],
+          };
+        } else if (ability === 'JACK') {
+          const drawn = draft.drawn;
+          if (draft.phase !== 'AWAITING_DISCARD' || !drawn) {
+            return { ok: false, error: { code: 'WRONG_PHASE', message: 'The Jack can only retain a drawn card' } };
+          }
+          seatAt(draft, seatIndex).hand.push(drawn.cardId);
+          draft.drawn = null;
+          judgeClaim(draft, recorder, at);
+          startNextTurn(draft, recorder, at);
+        } else if (ability === 'QUEEN') {
+          const pending = draft.pending;
+          if (draft.phase !== 'AWAITING_DISCARD' || !pending || pending.type !== 'DISCARD') {
+            return { ok: false, error: { code: 'WRONG_PHASE', message: 'The Queen can only protect a discard option' } };
+          }
+          const protectedCard = action.targetCard;
+          if (!protectedCard || !pending.options.includes(protectedCard)) {
+            return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'The Queen can protect only an offered discard option' } };
+          }
+          const remaining = pending.options.filter((cardId) => cardId !== protectedCard);
+          if (remaining.length === 0) {
+            return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'The Queen cannot protect the last legal discard' } };
+          }
+          draft.pending = { type: 'DISCARD', options: remaining };
+        } else {
+          if (draft.phase !== 'AWAITING_DRAW') {
+            return { ok: false, error: { code: 'WRONG_PHASE', message: 'The King can only redirect a deck draw' } };
+          }
+          if (draft.deck.length === 0) {
+            return { ok: false, error: { code: 'DECK_EMPTY', message: 'The King requires a deck card to redirect' } };
+          }
+          const target = draft.seats[action.targetSeat ?? -1];
+          if (!target || target.status !== 'ACTIVE' || target.seatIndex === seatIndex || target.hand.length === 0) {
+            return { ok: false, error: { code: 'TARGET_INVALID', message: 'The King needs an active opponent with cards' } };
+          }
+          drawFromHand(draft, seatIndex, action.targetSeat ?? -1, recorder, at, rng);
+        }
+        break;
+      }
+    }
+
+    draft.rngCursor = rng.cursor;
+    return commit(state, draft, recorder);
+  } catch (error) {
+    if (error instanceof Rejection) {
+      return { ok: false, error: rejection(error.code, error.message) };
+    }
+    throw error;
+  }
+}

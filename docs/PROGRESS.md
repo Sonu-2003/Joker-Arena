@@ -2,9 +2,10 @@
 
 **Status:** Phase 3 complete — rules engine verified, real-time multiplayer server delivered. Phase 1
 shipped; Phase 2 began the engine; Phase 3 finished the engine and delivered the server-authoritative
-multiplayer layer. **Phase 4 (local table with bots) has not started.**
+multiplayer layer. A v2 gameplay redesign is in progress behind an isolated engine namespace
+(Batch 1 complete; Batch 2 partially complete). **Phase 4 (local table with bots) has not started.**
 
-**Version:** 0.0.0 · **Updated:** 2026-12-06
+**Version:** 0.0.0 · **Updated:** 2026-12-07
 
 ## Phase 1 — Premium React frontend
 
@@ -113,6 +114,52 @@ Known limitations (documented follow-ups, not Phase 3 blockers):
 
 **Phase 3 is genuinely complete** against its scope (engine + server-authoritative multiplayer +
 client integration, live-verified). Phase 4 has not started.
+
+## v2 gameplay redesign (in progress)
+
+**State:** Batch 1 complete; Batch 2 partially complete (abilities and claims/challenges); Batch 3 not
+started. The v2 core lives behind an isolated `packages/engine/src/v2/` namespace and does not change
+the shipped v1 ruleset or its public entry point.
+
+### Completed
+
+- **Batch 1 — v2 engine foundation.**
+  - Independent v2 types, state factory, deterministic reducer, core phases and invariant checks.
+  - Eight foundation tests in `packages/engine/test/v2-foundation.test.ts`.
+- **Batch 2 — ability mechanic.**
+  - Ace, King, Queen and Jack abilities implemented with their Resolve costs.
+  - Five ability tests in `packages/engine/test/v2-abilities.test.ts`.
+  - Stability fix: `enterShowdown()` now clears `state.pending` when two contenders enter the Final
+    Showdown.
+- **Batch 2 — claims and challenges.**
+  - Pre-draw public claims (`KEEP`, `DISCARD`, `DISCARD_TARGET`) costing 1 Influence, max one per turn.
+  - Challenge window from declaration to resolution completion; each active non-claimant may challenge
+    once, paying 1 Influence.
+  - Judgment at resolution completion using the final action after ability changes: true claim →
+    claimant Resolve +1 (cap 2); false claim → claimant Influence −1 (floor 0), each challenger
+    Influence +1 (cap 3).
+  - Claims are voided (not judged) when the game ends or the claimant is eliminated before judgment;
+    declaration and challenge Influence are not refunded.
+  - Claim/resource invariants added; thirteen tests in `packages/engine/test/v2-claims.test.ts`.
+
+### Verification
+
+- Engine test suite: **86/86 passing** (60 v1 + 8 foundation + 5 abilities + 13 claims).
+- Server test suite: **19/19 passing**.
+- Engine typecheck passing.
+
+### Known issue
+
+- Server typecheck fails because `@cloudflare/workers-types` is missing. This is a pre-existing
+  baseline issue and was not introduced by the v2 work; it is not fixed in this task.
+
+### Pending
+
+- Negotiation.
+- Random events.
+- Showdown resolution.
+- Remaining Batch 2 work.
+- Batch 3 verification work.
 
 ## Phase 4 — Local table (not started)
 
