@@ -4,6 +4,8 @@
 namespace: Batch 1 complete, Batch 2 partially complete. Engine suite 86/86 green; server suite 19/19
 green; engine typecheck green. Server typecheck retains a
 pre-existing missing `@cloudflare/workers-types` baseline failure.
+**Update 2026-12-08:** Batch 1.5 (v2 redaction) is complete; engine suite is 106/106 and server
+typecheck now passes. The historical status text above is retained.
 **Version:** 0.1 · **Updated:** 2026-12-07
 
 ## Scope
@@ -34,6 +36,7 @@ victory, restart, events, validation, and redaction. The UI owns presentation on
 | `src/v2/v2state.ts` | State factory surface (`createV2Game`) |
 | `src/v2/v2engine.ts` | Deterministic v2 reducer, core phases, ability and claim/challenge mechanics, victory/Showdown entry |
 | `src/v2/v2invariants.ts` | v2 server-bug invariant checks |
+| `src/v2/v2redact.ts` | Pure viewer-specific state/event redaction with fail-closed defaults for unresolved visibility |
 | `src/v2/index.ts` | v2 public entry surface (not re-exported from the v1 `src/index.ts`) |
 
 ### v2 completion status
@@ -46,9 +49,17 @@ victory, restart, events, validation, and redaction. The UI owns presentation on
   (1 Influence, max one per turn), paid challenges (1 Influence, one per claimant per claim per turn),
   judgment at resolution completion using the final action, Resolve/Influence caps and floors, and
   voiding on game end or claimant elimination; thirteen tests.
+- **Batch 1.5 — redaction (2026-12-08):** complete. `redactV2State` / `redactV2Events` provide pure,
+  viewer-specific state projections and per-type event payload allowlists; unresolved visibility
+  (D-2, D-4, D-6, N-7, D-10) is fail-closed. Twenty tests in `v2-redaction.test.ts`; engine suite
+  106/106. Server and web sources are unchanged.
 - **Verification:** engine 86/86, server 19/19, engine typecheck green.
+- **Updated 2026-12-08:** engine 106/106, server 19/19, engine typecheck green, server typecheck
+  green, web typecheck green.
 - **Known issue:** server typecheck fails on the missing `@cloudflare/workers-types` type library
   (pre-existing baseline; not introduced by v2).
+- **Correction 2026-12-08:** the server typecheck failure above is not reproducible; the command
+  exits 0. The historical note is retained.
 - **Pending:** negotiation, random events, showdown resolution, remaining Batch 2 work and Batch 3
   verification.
 

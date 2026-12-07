@@ -141,17 +141,29 @@ the shipped v1 ruleset or its public entry point.
   - Claims are voided (not judged) when the game ends or the claimant is eliminated before judgment;
     declaration and challenge Influence are not refunded.
   - Claim/resource invariants added; thirteen tests in `packages/engine/test/v2-claims.test.ts`.
+- **Batch 1.5 — v2 redaction (2026-12-08).**
+  - Added `packages/engine/src/v2/v2redact.ts`: pure, viewer-specific state and event projections
+    with fail-closed defaults for every unresolved visibility decision (D-2, D-4, D-6, N-7, D-10).
+  - Event payloads are rebuilt from per-type allowlists; raw payloads are never spread.
+  - Added `packages/engine/test/v2-redaction.test.ts` with twenty state, event, privacy and purity
+    boundary tests.
+  - Exported `redactV2State` / `redactV2Events` and their types from `packages/engine/src/v2/index.ts`.
+    The v1 package entry point, server and web are unchanged.
 
 ### Verification
 
 - Engine test suite: **86/86 passing** (60 v1 + 8 foundation + 5 abilities + 13 claims).
 - Server test suite: **19/19 passing**.
 - Engine typecheck passing.
+- **Updated 2026-12-08:** engine **106/106** passing (86 prior + 20 redaction); server **19/19**;
+  engine typecheck green; server typecheck green; web typecheck green.
 
 ### Known issue
 
 - Server typecheck fails because `@cloudflare/workers-types` is missing. This is a pre-existing
   baseline issue and was not introduced by the v2 work; it is not fixed in this task.
+- **Correction 2026-12-08:** this failure is not reproducible. `npm run typecheck -w
+  @jokers-table/server` exits 0. The historical note above is retained.
 
 ### Pending
 
