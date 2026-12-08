@@ -149,6 +149,13 @@ the shipped v1 ruleset or its public entry point.
     boundary tests.
   - Exported `redactV2State` / `redactV2Events` and their types from `packages/engine/src/v2/index.ts`.
     The v1 package entry point, server and web are unchanged.
+- **Server-side v2 redaction boundary (2026-12-08) — blocked.**
+  - The server is v1-only: `apps/server` imports v1 `redactState` / `redactEvents` and stores a v1
+    `GameState`; `protocol.ts` exposes v1 `RedactedState` / `GameEvent`.
+  - `@jokers-table/engine` exports only its v1 root, so the v2 redaction functions are not reachable
+    from the server package.
+  - No v2 room, session, protocol or delivery path exists. Wiring v2 into the existing `RoomHub`
+    would require a new networking path, which is outside this batch. No source changes were made.
 
 ### Verification
 

@@ -72,8 +72,8 @@ const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
   HAND_DEALT: ['seat', 'hand'],
   TURN_STARTED: ['seat', 'source', 'deadlineAt', 'turnNumber'],
   CARD_DRAWN: ['cardId', 'from', 'targetSeat', 'deckCount', 'targetHandCount'],
-  JOKER_DRAWN: ['seat', 'previousHolderSeat', 'source'],
-  JOKER_TRANSFERRED: ['fromSeat', 'toSeat', 'reason'],
+  JOKER_DRAWN: ['source', 'seat'],
+  JOKER_TRANSFERRED: ['reason'],
   PLAYER_ELIMINATED: ['seat', 'reason', 'discardedCards'],
   MATCH_DISCARDED: ['seat', 'drawnCard', 'chosenCard', 'pairId'],
   CARD_DISCARDED: ['seat', 'cardId', 'reason'],
@@ -278,6 +278,20 @@ describe('v2 state redaction', () => {
       cardId: null,
       challengers: [1, 2],
     });
+    expect(redactV2State(state, 0).claim).toEqual({
+      claimId: 'claim-test',
+      seat: 0,
+      type: 'DISCARD_TARGET',
+      cardId: cardAt(0),
+      challengers: [1, 2],
+    });
+    expect(redactV2State(state, 1).claim).toEqual({
+      claimId: 'claim-test',
+      seat: 0,
+      type: 'DISCARD_TARGET',
+      cardId: null,
+      challengers: [1, 2],
+    });
     const claimJson = JSON.stringify(redactV2State(state, 3).claim);
     expect(claimJson).not.toContain(`"${cardAt(0)}"`);
     expect(claimJson).not.toContain(`"${cardAt(1)}"`);
@@ -411,10 +425,26 @@ describe('v2 event redaction', () => {
       claimId: 'claim-1',
       seat: 0,
       type: 'DISCARD_TARGET',
-      cardId: null,
+      cardId: cardAt(0),
     });
     expect(made?.payload).not.toHaveProperty('influenceAfter');
     expect(made?.payload).not.toHaveProperty('secret');
+
+    const hiddenFromOthers = redactV2Events([claimMade], 1)[0];
+    expect(hiddenFromOthers?.payload).toEqual({
+      claimId: 'claim-1',
+      seat: 0,
+      type: 'DISCARD_TARGET',
+      cardId: null,
+    });
+
+    const spectatorMade = redactV2Events([claimMade], null)[0];
+    expect(spectatorMade?.payload).toEqual({
+      claimId: 'claim-1',
+      seat: 0,
+      type: 'DISCARD_TARGET',
+      cardId: null,
+    });
 
     const judged = event('CLAIM_JUDGED', 'PUBLIC', null, {
       claimId: 'claim-1',
@@ -440,11 +470,11 @@ describe('v2 event redaction', () => {
       reason: null,
       at: 12,
       challengers: [1],
-      cardId: null,
+      cardId: cardAt(0),
       drawnCard: null,
     });
     const judgedJson = JSON.stringify(judgedOut?.payload);
-    expect(judgedJson).not.toContain(`"${cardAt(0)}"`);
+    expect(judgedJson).toContain(`"${cardAt(0)}"`);
     expect(judgedJson).not.toContain(`"${cardAt(1)}"`);
     expect(judgedJson).not.toContain('LEAK');
     expect(judgedJson).not.toContain('before');
@@ -471,21 +501,9 @@ describe('v2 event redaction', () => {
       source: 'HAND',
       secret: 'LEAK',
     });
-    expect(redactV2Events([drawn], 2)[0]?.payload).toEqual({
-      seat: 2,
-      previousHolderSeat: 1,
-      source: 'HAND',
-    });
-    expect(redactV2Events([drawn], 1)[0]?.payload).toEqual({
-      seat: null,
-      previousHolderSeat: null,
-      source: 'HAND',
-    });
-    expect(redactV2Events([drawn], null)[0]?.payload).toEqual({
-      seat: null,
-      previousHolderSeat: null,
-      source: 'HAND',
-    });
+    expect(redactV2Events([drawn], 2)[0]?.payload).toEqual({ source: 'HAND', seat: 2 });
+    expect(redactV2Events([drawn], 1)[0]?.payload).toEqual({ source: 'HAND', seat: null });
+    expect(redactV2Events([drawn], null)[0]?.payload).toEqual({ source: 'HAND', seat: null });
 
     const transferred = event('JOKER_TRANSFERRED', 'PUBLIC', null, {
       fromSeat: 0,
@@ -493,16 +511,9 @@ describe('v2 event redaction', () => {
       reason: 'FORFEIT',
       secret: 'LEAK',
     });
-    expect(redactV2Events([transferred], 2)[0]?.payload).toEqual({
-      fromSeat: 0,
-      toSeat: 2,
-      reason: 'FORFEIT',
-    });
-    expect(redactV2Events([transferred], 1)[0]?.payload).toEqual({
-      fromSeat: 0,
-      toSeat: null,
-      reason: 'FORFEIT',
-    });
+    for (const viewer of [0, 1, 2, null]) {
+      expect(redactV2Events([transferred], viewer)[0]?.payload).toEqual({ reason: 'FORFEIT' });
+    }
 
     const started = event('SHOWDOWN_STARTED', 'PUBLIC', null, {
       contenders: [0, 1],

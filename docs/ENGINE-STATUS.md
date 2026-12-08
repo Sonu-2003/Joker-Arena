@@ -53,6 +53,12 @@ victory, restart, events, validation, and redaction. The UI owns presentation on
   viewer-specific state projections and per-type event payload allowlists; unresolved visibility
   (D-2, D-4, D-6, N-7, D-10) is fail-closed. Twenty tests in `v2-redaction.test.ts`; engine suite
   106/106. Server and web sources are unchanged.
+- **Server-side v2 redaction boundary (2026-12-08) — blocked, not implemented.** The server is v1-only:
+  `apps/server/src/{gateway,room,protocol}.ts` import v1 `redactState` / `redactEvents` and store a v1
+  `GameState`. `@jokers-table/engine` exposes only its v1 root export, so `redactV2State` /
+  `redactV2Events` are unreachable from the server package. There is no v2 room, session, protocol or
+  delivery path; creating one would be a new networking architecture, which is out of scope. No server
+  source was changed and no integration was attempted.
 - **Verification:** engine 86/86, server 19/19, engine typecheck green.
 - **Updated 2026-12-08:** engine 106/106, server 19/19, engine typecheck green, server typecheck
   green, web typecheck green.

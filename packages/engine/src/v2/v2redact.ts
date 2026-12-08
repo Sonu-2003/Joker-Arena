@@ -5,9 +5,12 @@
  * as unresolved in the committed design set is withheld unless an already
  * approved rule requires it:
  *
- * - D-2 claim format: a claim's named card is withheld.
- * - D-4 Joker custody: the holder identity is shown only to the holder (and to
- *   everyone after game over, matching the legacy reveal).
+ * - D-2 claim format (owner-approved 2026-12-08): a claim's named card is hidden
+ *   from everyone except the claimant while the claim is active, and becomes
+ *   public in the CLAIM_JUDGED event at judgment.
+ * - D-4 Joker custody (owner-approved 2026-12-08): the holder identity is shown
+ *   only to the holder (and to everyone after game over, matching the legacy
+ *   reveal); transfers are announced without any participant identities.
  * - D-6 showdown: secret choices are shown only to their owner until the reveal
  *   phase.
  * - N-7 negotiation visibility: negotiation payloads are withheld entirely
@@ -50,8 +53,12 @@ export interface V2RedactedClaim {
   readonly claimId: string;
   readonly seat: number | null;
   readonly type: V2ClaimType;
-  /** Withheld while D-2 (claim format/visibility) is unresolved. */
-  readonly cardId: null;
+  /**
+   * Named claim card. D-2 (owner-approved 2026-12-08): withheld from every viewer
+   * except the claimant while the claim is active; revealed publicly through the
+   * CLAIM_JUDGED event at judgment.
+   */
+  readonly cardId: CardId | null;
   readonly challengers: readonly number[];
 }
 
@@ -148,15 +155,16 @@ function redactedPending(pending: V2GameState['pending']): V2RedactedPending | n
   return null;
 }
 
-function redactedClaim(state: V2GameState): V2RedactedClaim | null {
+function redactedClaim(state: V2GameState, viewerIndex: number | null): V2RedactedClaim | null {
   const claim = state.claim;
   if (!claim) return null;
   const seat = state.seats.find((candidate) => candidate.playerId === claim.playerId)?.seatIndex ?? null;
+  const isClaimant = seat !== null && viewerIndex !== null && seat === viewerIndex;
   return {
     claimId: claim.claimId,
     seat,
     type: claim.type,
-    cardId: null,
+    cardId: isClaimant ? claim.cardId : null,
     challengers: [...claim.challengers],
   };
 }
@@ -241,7 +249,7 @@ export function redactV2State(state: V2GameState, viewerSeat: number | null): V2
       : null,
     pending: isViewerActive ? redactedPending(state.pending) : null,
     drawn: isViewerActive && state.drawn ? { ...state.drawn } : null,
-    claim: redactedClaim(state),
+    claim: redactedClaim(state, viewerIndex),
     showdown: state.showdown ? redactedShowdown(state.showdown, viewerIndex, state.phase) : null,
   };
 }
@@ -358,17 +366,18 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
       const holder = pickNumber(payload, 'seat');
       const holderView = viewerIndex !== null && holder === viewerIndex;
       return {
-        seat: holderView ? holder : null,
-        previousHolderSeat: holderView ? pickNumber(payload, 'previousHolderSeat') : null,
         source: pickString(payload, 'source'),
+        // D-4 (owner-approved 2026-12-08): the holder sees their own identity;
+        // the previous holder is never revealed to anyone.
+        seat: holderView ? holder : null,
       };
     }
     case 'JOKER_TRANSFERRED': {
-      const toSeat = pickNumber(payload, 'toSeat');
-      const receiverView = viewerIndex !== null && toSeat === viewerIndex;
+      // D-4 (owner-approved 2026-12-08): the transfer is publicly announced, but
+      // no participant identity (fromSeat/toSeat/previousHolderSeat) is exposed.
+      // The receiving player learns their own holder identity privately via the
+      // viewer-specific state projection; the previous holder is never exposed.
       return {
-        fromSeat: pickNumber(payload, 'fromSeat'),
-        toSeat: receiverView ? toSeat : null,
         reason: pickString(payload, 'reason'),
       };
     }
@@ -421,8 +430,12 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
         claimId: pickString(payload, 'claimId'),
         seat: pickNumber(payload, 'seat'),
         type: pickString(payload, 'type'),
-        // D-2 unresolved: the named card is withheld.
-        cardId: null,
+        // D-2 (owner-approved 2026-12-08): the named card is hidden from everyone
+        // except the claimant while the claim is active.
+        cardId:
+          viewerIndex !== null && pickNumber(payload, 'seat') === viewerIndex
+            ? pickString(payload, 'cardId')
+            : null,
       };
     case 'CLAIM_JUDGED':
       return {
@@ -434,8 +447,10 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
         reason: pickString(payload, 'reason'),
         at: pickNumber(payload, 'at'),
         challengers: redactedChallengerSeats(payload.challengers),
-        // D-2/D-4 unresolved: named and drawn cards are withheld.
-        cardId: null,
+        // D-2 (owner-approved 2026-12-08): the named card becomes public at
+        // judgment and stays in the (public) judged-claim history.
+        cardId: pickString(payload, 'cardId'),
+        // The drawn card itself stays private (A-4) unless separately approved.
         drawnCard: null,
       };
     case 'CHALLENGE':
