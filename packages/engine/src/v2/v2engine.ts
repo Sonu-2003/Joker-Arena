@@ -27,6 +27,7 @@ import type {
   V2GameState,
   V2JokerCustodyEntry,
   V2JokerCustodyReason,
+  V2Negotiation,
   V2ReduceOptions,
   V2ReduceResult,
 } from './v2types.js';
@@ -37,6 +38,7 @@ import {
   V2_FALSE_CLAIM_INFLUENCE_PENALTY,
   V2_MAX_INFLUENCE,
   V2_MAX_RESOLVE,
+  V2_NEGOTIATION_COST,
   V2_RULESET_ID,
   V2_START_INFLUENCE,
   V2_START_RESOLVE,
@@ -135,6 +137,131 @@ function pushDiscard(
   state.discard.push({ cardId, fromSeat, reason, at, pairId });
 }
 
+/**
+ * Cards reserved by an open negotiation (N-5). A reserved card may not be
+ * discarded, played as an ability, offered as a match, or stolen until the
+ * proposal resolves.
+ */
+function reservedCardsForSeat(state: V2Draft, seatIndex: number): Set<CardId> {
+  const reserved = new Set<CardId>();
+  for (const negotiation of state.negotiations) {
+    if (!isOpenNegotiation(negotiation)) continue;
+    if (negotiation.fromSeat === seatIndex) reserved.add(negotiation.offeredCard);
+    if (negotiation.toSeat === seatIndex) reserved.add(negotiation.requestedCard);
+  }
+  return reserved;
+}
+
+function isReservedForSeat(state: V2Draft, seatIndex: number, cardId: CardId): boolean {
+  return reservedCardsForSeat(state, seatIndex).has(cardId);
+}
+
+/** Non-Joker, non-reserved cards a seat may legally discard. */
+function legalHandDiscards(state: V2Draft, seatIndex: number): CardId[] {
+  const reserved = reservedCardsForSeat(state, seatIndex);
+  return seatAt(state, seatIndex).hand.filter((cardId) => !isJoker(cardId) && !reserved.has(cardId));
+}
+
+function hasUnreservedHandCard(state: V2Draft, seatIndex: number): boolean {
+  const reserved = reservedCardsForSeat(state, seatIndex);
+  return seatAt(state, seatIndex).hand.some((cardId) => !reserved.has(cardId));
+}
+
+function negotiationPairKey(first: number, second: number): string {
+  return first < second ? `${first}-${second}` : `${second}-${first}`;
+}
+
+function negotiationPayload(negotiation: V2Negotiation, at: number): Record<string, unknown> {
+  return {
+    proposalId: negotiation.proposalId,
+    fromSeat: negotiation.fromSeat,
+    toSeat: negotiation.toSeat,
+    offeredCard: negotiation.offeredCard,
+    requestedCard: negotiation.requestedCard,
+    turnNumber: negotiation.turnNumber,
+    at,
+  };
+}
+
+/**
+ * N-7: proposals, declines, expiries and cancellations are participant-only.
+ * A single private event is emitted per participant because the event filter
+ * addresses a private event to exactly one seat.
+ */
+function emitNegotiationToParticipants(
+  recorder: Recorder,
+  type: V2EventType,
+  negotiation: V2Negotiation,
+  payload: Record<string, unknown>,
+): void {
+  for (const seat of new Set([negotiation.fromSeat, negotiation.toSeat])) {
+    recorder.emit(type, 'PRIVATE', seat, payload);
+  }
+}
+
+function cancelNegotiation(
+  negotiation: DeepMutable<V2Negotiation>,
+  reason: string,
+  recorder: Recorder,
+  at: number,
+): void {
+  negotiation.status = 'CANCELLED';
+  emitNegotiationToParticipants(recorder, 'NEGOTIATION_CANCELLED', negotiation, {
+    ...negotiationPayload(negotiation, at),
+    reason,
+  });
+}
+
+/**
+ * N-6/N-14: both `PENDING` (unanswered) and `CONSENTED` (accepted, awaiting
+ * the post-judgement execution window) are open proposals. Forced removal,
+ * showdown entry or game over cancels either and releases reservations.
+ */
+function isOpenNegotiation(negotiation: V2Negotiation): boolean {
+  return negotiation.status === 'PENDING' || negotiation.status === 'CONSENTED';
+}
+
+/** N-9/N-14: forced removal cancels every open proposal involving the seat. */
+function cancelNegotiationsInvolving(
+  state: V2Draft,
+  seatIndex: number,
+  reason: string,
+  recorder: Recorder,
+  at: number,
+): void {
+  for (const negotiation of state.negotiations) {
+    if (!isOpenNegotiation(negotiation)) continue;
+    if (negotiation.fromSeat !== seatIndex && negotiation.toSeat !== seatIndex) continue;
+    cancelNegotiation(negotiation, reason, recorder, at);
+  }
+}
+
+function cancelAllPendingNegotiations(
+  state: V2Draft,
+  reason: string,
+  recorder: Recorder,
+  at: number,
+): void {
+  for (const negotiation of state.negotiations) {
+    if (!isOpenNegotiation(negotiation)) continue;
+    cancelNegotiation(negotiation, reason, recorder, at);
+  }
+}
+
+/** N-4: proposals expire at the end of the proposer's turn. */
+function expireNegotiationsForSeat(
+  state: V2Draft,
+  seatIndex: number,
+  recorder: Recorder,
+  at: number,
+): void {
+  for (const negotiation of state.negotiations) {
+    if (!isOpenNegotiation(negotiation) || negotiation.fromSeat !== seatIndex) continue;
+    negotiation.status = 'EXPIRED';
+    emitNegotiationToParticipants(recorder, 'NEGOTIATION_EXPIRED', negotiation, negotiationPayload(negotiation, at));
+  }
+}
+
 function recordJokerCustody(
   state: V2Draft,
   fromSeat: number | null,
@@ -161,6 +288,10 @@ function eliminateSeat(
   at: number,
 ): CardId[] {
   const seat = seatAt(state, seatIndex);
+  // N-9/N-14: a forced removal invalidates every proposal that reserved one of
+  // this seat's cards. Reservations are released before the cards move and the
+  // Influence already charged is not refunded.
+  cancelNegotiationsInvolving(state, seatIndex, 'ELIMINATION', recorder, at);
   const discarded = [...seat.hand];
   for (const cardId of discarded) {
     pushDiscard(state, cardId, seatIndex, reason === 'FORFEIT' ? 'FORFEIT' : 'ELIMINATION', at, null);
@@ -323,6 +454,7 @@ function endGame(
   recorder: Recorder,
   winnerSeat: number | null,
   reason: V2EndReason,
+  at: number,
 ): void {
   if (state.phase === 'GAME_OVER') return;
 
@@ -332,6 +464,7 @@ function endGame(
   }
 
   voidClaim(state, recorder, 'GAME_OVER');
+  cancelAllPendingNegotiations(state, 'GAME_OVER', recorder, at);
   state.phase = 'GAME_OVER';
   state.status = reason === 'ABANDONED' ? 'ABANDONED' : 'FINISHED';
   state.winnerSeat = winnerSeat;
@@ -341,11 +474,12 @@ function endGame(
   recorder.emit('GAME_OVER', 'PUBLIC', null, gameOverPayload(state));
 }
 
-function enterShowdown(state: V2Draft, recorder: Recorder): void {
+function enterShowdown(state: V2Draft, recorder: Recorder, at: number): void {
   if (state.phase === 'GAME_OVER' || state.phase.startsWith('SHOWDOWN')) return;
   const active = activeSeats(state.seats);
   if (active.length !== 2) return;
   voidClaim(state, recorder, 'SHOWDOWN');
+  cancelAllPendingNegotiations(state, 'SHOWDOWN', recorder, at);
   const contenders = active.map((seat) => seat.seatIndex);
   state.phase = 'SHOWDOWN_SETUP';
   state.showdown = { contenders, secretChoices: {} };
@@ -368,7 +502,7 @@ function checkVictory(state: V2Draft, recorder: Recorder, at: number): boolean {
   const active = activeSeats(state.seats);
 
   if (active.length === 0) {
-    endGame(state, recorder, null, 'DRAW');
+    endGame(state, recorder, null, 'DRAW', at);
     return true;
   }
 
@@ -378,7 +512,7 @@ function checkVictory(state: V2Draft, recorder: Recorder, at: number): boolean {
 
     if (winner.hand.includes(JOKER_ID)) {
       state.jokerHolderSeat = winner.seatIndex;
-      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER', at);
       return true;
     }
 
@@ -393,7 +527,7 @@ function checkVictory(state: V2Draft, recorder: Recorder, at: number): boolean {
         toSeat: winner.seatIndex,
         reason: 'CODA',
       });
-      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER', at);
       return true;
     }
 
@@ -410,16 +544,16 @@ function checkVictory(state: V2Draft, recorder: Recorder, at: number): boolean {
         toSeat: winner.seatIndex,
         reason: 'CODA',
       });
-      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER');
+      endGame(state, recorder, winner.seatIndex, 'LAST_WITH_JOKER', at);
       return true;
     }
 
-    endGame(state, recorder, null, 'DRAW');
+    endGame(state, recorder, null, 'DRAW', at);
     return true;
   }
 
   if (active.length === 2) {
-    enterShowdown(state, recorder);
+    enterShowdown(state, recorder, at);
     return false;
   }
 
@@ -437,6 +571,7 @@ function submitShowdownChoice(
   seatIndex: number,
   cardId: CardId,
   recorder: Recorder,
+  at: number,
 ): void {
   const showdown = state.showdown;
   if (!showdown) throw new Rejection('WRONG_PHASE', 'No Final Showdown is open');
@@ -458,7 +593,7 @@ function submitShowdownChoice(
   const submitted = Object.keys(showdown.secretChoices).length;
   if (submitted >= showdown.contenders.length) {
     state.phase = 'SHOWDOWN_REVEAL';
-    resolveShowdown(state, recorder);
+    resolveShowdown(state, recorder, at);
   }
 }
 
@@ -471,7 +606,7 @@ function rankIndex(cardId: CardId): number {
  * Resolves the Final Showdown from the revealed choices (owner-approved D-6/S-5/S-6:
  * Joker-holder advantage, rank-only comparison, no card loss and no Resolve spend).
  */
-function resolveShowdown(state: V2Draft, recorder: Recorder): void {
+function resolveShowdown(state: V2Draft, recorder: Recorder, at: number): void {
   const showdown = state.showdown;
   if (!showdown) throw new Error('No Final Showdown is open');
   const holder = state.jokerHolderSeat;
@@ -495,7 +630,7 @@ function resolveShowdown(state: V2Draft, recorder: Recorder): void {
   }
 
   if (winner === null) {
-    endShowdownDraw(state, recorder);
+    endShowdownDraw(state, recorder, at);
     return;
   }
 
@@ -504,7 +639,7 @@ function resolveShowdown(state: V2Draft, recorder: Recorder): void {
     contenders: [...showdown.contenders],
     choices: { ...showdown.secretChoices },
   });
-  endGame(state, recorder, winner, 'SHOWDOWN');
+  endGame(state, recorder, winner, 'SHOWDOWN', at);
 }
 
 /**
@@ -512,7 +647,7 @@ function resolveShowdown(state: V2Draft, recorder: Recorder): void {
  * resolves to `GAME_OVER` with `endReason: 'DRAW'`; no internal rematch). The
  * contenders keep their cards and resources (S-6), so no hand or custody changes.
  */
-function endShowdownDraw(state: V2Draft, recorder: Recorder): void {
+function endShowdownDraw(state: V2Draft, recorder: Recorder, at: number): void {
   const showdown = state.showdown;
   if (!showdown) throw new Error('No Final Showdown is open');
   recorder.emit('SHOWDOWN_RESOLVED', 'PUBLIC', null, {
@@ -520,7 +655,7 @@ function endShowdownDraw(state: V2Draft, recorder: Recorder): void {
     contenders: [...showdown.contenders],
     choices: { ...showdown.secretChoices },
   });
-  endGame(state, recorder, null, 'DRAW');
+  endGame(state, recorder, null, 'DRAW', at);
 }
 
 /**
@@ -556,15 +691,19 @@ function forfeitShowdown(state: V2Draft, seatIndex: number, recorder: Recorder, 
     choices: { ...showdown.secretChoices },
     reason: 'FORFEIT',
   });
-  endGame(state, recorder, survivor, 'SHOWDOWN');
+  endGame(state, recorder, survivor, 'SHOWDOWN', at);
 }
 
 function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   const from = state.activeSeat;
+  // N-4/N-12: claim judgement and end-of-turn resolution have already run when
+  // this is reached; expire the outgoing proposer's open proposals before the
+  // victory check and before the next turn begins.
+  expireNegotiationsForSeat(state, from, recorder, at);
   const next = nextActive(state, from);
   if (next === -1) {
     checkVictory(state, recorder, at);
-    if (state.phase !== 'GAME_OVER') endGame(state, recorder, null, 'DRAW');
+    if (state.phase !== 'GAME_OVER') endGame(state, recorder, null, 'DRAW', at);
     return;
   }
 
@@ -593,6 +732,10 @@ function afterDiscard(state: V2Draft, recorder: Recorder, at: number): void {
     eliminateSeat(state, seat.seatIndex, 'ZERO_CARDS', recorder, at);
   }
   judgeClaim(state, recorder, at);
+  // N-12: claim judgement -> negotiation execution -> reservation expiry ->
+  // victory check. Consented swaps execute here, never before claim judgement.
+  executeConsentedNegotiations(state, recorder, at);
+  expireNegotiationsForSeat(state, state.activeSeat, recorder, at);
   if (checkVictory(state, recorder, at)) return;
   if (state.phase === 'GAME_OVER') return;
   if (state.phase.startsWith('SHOWDOWN')) return;
@@ -632,14 +775,14 @@ function resolveNormalDraw(
   recorder: Recorder,
   at: number,
 ): void {
-  const hand = seatAt(state, seatIndex).hand;
-  const matches = findMatchingCards(hand, drawnCard);
+  // N-5: reserved cards are unavailable as matches, discards, or ability cards.
+  const matches = findMatchingCards(legalHandDiscards(state, seatIndex), drawnCard);
 
   if (matches.length === 0) {
     state.phase = 'AWAITING_DISCARD';
     state.pending = {
       type: 'DISCARD',
-      options: [...hand.filter((cardId) => !isJoker(cardId)), drawnCard],
+      options: [...legalHandDiscards(state, seatIndex), drawnCard],
     };
     return;
   }
@@ -655,8 +798,7 @@ function resolveNormalDraw(
 }
 
 function openJokerDiscard(state: V2Draft, seatIndex: number, recorder: Recorder, at: number): void {
-  const hand = seatAt(state, seatIndex).hand;
-  const options = hand.filter((cardId) => !isJoker(cardId));
+  const options = legalHandDiscards(state, seatIndex);
   if (options.length === 0) {
     judgeClaim(state, recorder, at);
     startNextTurn(state, recorder, at);
@@ -712,12 +854,16 @@ function drawFromHand(
   const target = seatAt(state, targetSeat);
   if (target.status !== 'ACTIVE') throw new Error('Target is not active');
   if (targetSeat === seatIndex) throw new Error('Self-target');
-  if (target.hand.length === 0) throw new Error('Target has no cards');
+  // N-5/N-9: reserved cards cannot be stolen; if every card is reserved there
+  // is no legal hand-draw target.
+  const reserved = reservedCardsForSeat(state, targetSeat);
+  const available = target.hand.filter((cardId) => !reserved.has(cardId));
+  if (available.length === 0) throw new Rejection('TARGET_INVALID', 'Target has no unreserved cards');
 
-  const index = rng.nextInt(target.hand.length);
-  const card = target.hand[index];
+  const index = rng.nextInt(available.length);
+  const card = available[index];
   if (card === undefined) throw new Error('Target hand index out of bounds');
-  target.hand.splice(index, 1);
+  if (!removeCard(target.hand, card)) throw new Error('Target card left the hand');
 
   state.drawn = { cardId: card, from: 'HAND', targetSeat };
   if (state.claim) state.claim.drawnCard = card;
@@ -768,6 +914,7 @@ function chooseMatch(
   const drawn = state.drawn;
   if (!pending || pending.type !== 'MATCH' || !drawn) throw new Error('No match choice is pending');
   if (!pending.options.includes(cardId)) throw new Error('Card is not a match option');
+  if (isReservedForSeat(state, seatIndex, cardId)) throw new Error('That card is reserved by a negotiation');
 
   discardPair(state, seatIndex, drawn.cardId, cardId, recorder, at);
 }
@@ -783,6 +930,7 @@ function chooseDiscard(
   if (!pending || pending.type !== 'DISCARD') throw new Error('No discard choice is pending');
   if (!pending.options.includes(cardId)) throw new Error('Card is not a discard option');
   if (isJoker(cardId)) throw new Error('The Joker cannot be discarded');
+  if (isReservedForSeat(state, seatIndex, cardId)) throw new Error('That card is reserved by a negotiation');
 
   const seat = seatAt(state, seatIndex);
   const drawn = state.drawn;
@@ -827,7 +975,7 @@ function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: numb
     if (receiver === -1) {
       recordJokerCustody(state, seatIndex, null, 'FORFEIT', at);
       state.drawn = { cardId: JOKER_ID, from: 'DECK', targetSeat: null };
-      endGame(state, recorder, null, 'ABANDONED');
+      endGame(state, recorder, null, 'ABANDONED', at);
       return;
     }
     const receiverSeat = seatAt(state, receiver);
@@ -842,7 +990,7 @@ function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: numb
   }
 
   if (activeSeats(state.seats).length === 0) {
-    endGame(state, recorder, null, 'ABANDONED');
+    endGame(state, recorder, null, 'ABANDONED', at);
     return;
   }
 
@@ -851,13 +999,187 @@ function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: numb
   if (wasActive) startNextTurn(state, recorder, at);
 }
 
+/**
+ * N-1/N-2/N-5/N-6/N-11/N-13: a strict one-for-one proposal. The proposer names
+ * one of their own cards and one target card; both are reserved immediately and
+ * one Influence is charged immediately (D-1). Only the active player may propose,
+ * at most once per turn and at most one open proposal per player pair.
+ */
+function proposeNegotiation(
+  state: V2Draft,
+  seatIndex: number,
+  targetSeat: number,
+  offeredCardId: CardId,
+  requestedCardId: CardId,
+  recorder: Recorder,
+  at: number,
+): void {
+  if (targetSeat === seatIndex) throw new Rejection('TARGET_INVALID', 'You cannot negotiate with yourself');
+  const proposer = seatAt(state, seatIndex);
+  const target = state.seats[targetSeat];
+  if (!target || target.status !== 'ACTIVE') {
+    throw new Rejection('TARGET_INVALID', 'Choose an active opponent');
+  }
+  if (isJoker(offeredCardId)) throw new Rejection('ILLEGAL_ACTION', 'The Joker cannot be offered');
+  if (isJoker(requestedCardId)) throw new Rejection('ILLEGAL_ACTION', 'The Joker cannot be requested');
+  if (!proposer.hand.includes(offeredCardId)) {
+    throw new Rejection('CARD_NOT_IN_HAND', 'The offered card is not in your hand');
+  }
+  if (!target.hand.includes(requestedCardId)) {
+    throw new Rejection('CARD_NOT_IN_HAND', 'The requested card is not in the target hand');
+  }
+  if (isReservedForSeat(state, seatIndex, offeredCardId)) {
+    throw new Rejection('ILLEGAL_ACTION', 'The offered card is already reserved');
+  }
+  if (isReservedForSeat(state, targetSeat, requestedCardId)) {
+    throw new Rejection('ILLEGAL_ACTION', 'The requested card is already reserved');
+  }
+  if (proposer.resources.influence < V2_NEGOTIATION_COST) {
+    throw new Rejection('RESOURCE_EXHAUSTED', 'Not enough Influence to propose a negotiation');
+  }
+  if (state.negotiations.some((entry) => entry.fromSeat === seatIndex && entry.turnNumber === state.turnNumber)) {
+    throw new Rejection('ILLEGAL_ACTION', 'You have already proposed a negotiation this turn');
+  }
+  const pairKey = negotiationPairKey(seatIndex, targetSeat);
+  if (
+    state.negotiations.some(
+      (entry) => isOpenNegotiation(entry) && negotiationPairKey(entry.fromSeat, entry.toSeat) === pairKey,
+    )
+  ) {
+    throw new Rejection('ILLEGAL_ACTION', 'This player pair already has an open proposal');
+  }
+
+  proposer.resources.influence -= V2_NEGOTIATION_COST;
+  const negotiation: V2Negotiation = {
+    proposalId: `neg-${state.turnNumber}-${state.version + 1}-${state.negotiations.length + 1}`,
+    fromSeat: seatIndex,
+    toSeat: targetSeat,
+    offeredCard: offeredCardId,
+    requestedCard: requestedCardId,
+    status: 'PENDING',
+    turnNumber: state.turnNumber,
+    createdAt: at,
+  };
+  state.negotiations.push(negotiation);
+  emitNegotiationToParticipants(recorder, 'NEGOTIATION_PROPOSED', negotiation, negotiationPayload(negotiation, at));
+}
+
+/**
+ * Target-side response (N-2/N-7/N-8/N-14). Acceptance records consent only:
+ * the atomic swap is deferred to the post-judgement/pre-victory negotiation
+ * execution window (`executeConsentedNegotiations`), so an exchange can never
+ * happen before claim judgement. A failed execution-time revalidation cancels
+ * the proposal with no refund and no card movement.
+ */
+function respondNegotiation(
+  state: V2Draft,
+  seatIndex: number,
+  proposalId: string,
+  response: 'ACCEPT' | 'DECLINE',
+  returnCardId: CardId | undefined,
+  recorder: Recorder,
+  at: number,
+): void {
+  const negotiation = state.negotiations.find(
+    (entry) => entry.proposalId === proposalId && entry.status === 'PENDING',
+  );
+  // N-7/N-10 privacy: a caller who is not the named target must not be able to
+  // distinguish an existing proposal from an unknown or stale id. Both cases
+  // produce the same externally observable rejection, so proposal existence is
+  // never a side channel. Only the named target proceeds to the real handling.
+  if (!negotiation || negotiation.toSeat !== seatIndex) {
+    throw new Rejection('WRONG_PHASE', 'No open proposal matches that id');
+  }
+
+  if (response === 'DECLINE') {
+    negotiation.status = 'DECLINED';
+    emitNegotiationToParticipants(recorder, 'NEGOTIATION_DECLINED', negotiation, negotiationPayload(negotiation, at));
+    return;
+  }
+
+  if (returnCardId !== negotiation.requestedCard) {
+    throw new Rejection('ILLEGAL_ACTION', 'Acceptance must return the requested card');
+  }
+
+  // Record consent only. No card movement, no refund, no public EXCHANGE yet.
+  // Execution-time revalidation (N-8/N-9) happens in executeConsentedNegotiations.
+  negotiation.status = 'CONSENTED';
+
+  // N-7: consent is private to the participants; exchanged card identities are
+  // never disclosed, and the public EXCHANGE waits until the swap executes.
+  emitNegotiationToParticipants(recorder, 'NEGOTIATION_CONSENTED', negotiation, negotiationPayload(negotiation, at));
+}
+
+/**
+ * N-10/N-12: executes every `CONSENTED` negotiation after claim judgement and
+ * before the victory check. Revalidates both participants, card ownership and
+ * availability, Influence, and all N-8/N-9 constraints. The swap is atomic:
+ * both card movements happen or neither. Failed execution cancels with no
+ * refund and no partial hand modification. Successful proposals become
+ * `ACCEPTED` and emit the public `EXCHANGE` event only after the exchange.
+ */
+function executeConsentedNegotiations(
+  state: V2Draft,
+  recorder: Recorder,
+  at: number,
+): void {
+  for (const negotiation of state.negotiations) {
+    if (negotiation.status !== 'CONSENTED') continue;
+
+    const proposer = state.seats[negotiation.fromSeat];
+    const target = state.seats[negotiation.toSeat];
+    const proposerInfluence = proposer?.resources.influence ?? 0;
+    const executable =
+      proposer !== undefined &&
+      target !== undefined &&
+      proposer.status === 'ACTIVE' &&
+      target.status === 'ACTIVE' &&
+      proposerInfluence >= V2_NEGOTIATION_COST &&
+      proposer.hand.includes(negotiation.offeredCard) &&
+      target.hand.includes(negotiation.requestedCard) &&
+      !isJoker(negotiation.offeredCard) &&
+      !isJoker(negotiation.requestedCard);
+
+    if (!executable) {
+      cancelNegotiation(
+        negotiation,
+        proposerInfluence < V2_NEGOTIATION_COST ? 'INSUFFICIENT_INFLUENCE' : 'CARD_UNAVAILABLE',
+        recorder,
+        at,
+      );
+      continue;
+    }
+
+    // Atomic 1-for-1 swap: either both movements happen or neither.
+    removeCard(proposer.hand, negotiation.offeredCard);
+    removeCard(target.hand, negotiation.requestedCard);
+    proposer.hand.push(negotiation.requestedCard);
+    target.hand.push(negotiation.offeredCard);
+    negotiation.status = 'ACCEPTED';
+
+    // N-7: the exchange is public for its occurrence and participants only; the
+    // exchanged card identities never appear in this event.
+    recorder.emit('EXCHANGE', 'PUBLIC', null, {
+      proposalId: negotiation.proposalId,
+      fromSeat: negotiation.fromSeat,
+      toSeat: negotiation.toSeat,
+      turnNumber: negotiation.turnNumber,
+      at,
+    });
+  }
+}
+
 function abilityCost(ability: V2AbilityId): number {
   return ability === 'KING' ? 2 : 1;
 }
 
-function findAbilityCard(hand: readonly CardId[], ability: V2AbilityId): CardId | null {
+function findAbilityCard(
+  hand: readonly CardId[],
+  ability: V2AbilityId,
+  reserved: ReadonlySet<CardId>,
+): CardId | null {
   const rank = ability.charAt(0);
-  const card = hand.find((cardId) => !isJoker(cardId) && cardId.startsWith(rank));
+  const card = hand.find((cardId) => !isJoker(cardId) && !reserved.has(cardId) && cardId.startsWith(rank));
   return card ?? null;
 }
 
@@ -869,7 +1191,8 @@ function consumeAbility(
   at: number,
 ): CardId | null {
   const seat = seatAt(state, seatIndex);
-  const cardId = findAbilityCard(seat.hand, ability);
+  // N-5: an ability card reserved by a pending negotiation cannot be played.
+  const cardId = findAbilityCard(seat.hand, ability, reservedCardsForSeat(state, seatIndex));
   if (!cardId) return null;
   if (!removeCard(seat.hand, cardId)) return null;
   pushDiscard(state, cardId, seatIndex, 'ABILITY', at, null);
@@ -974,6 +1297,7 @@ export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
     drawn: null,
     pending: null,
     claim: null,
+    negotiations: [],
     showdown: null,
     deadlineAt: deadline(now, config),
     version: 0,
@@ -1056,7 +1380,7 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
       if (!draft.phase.startsWith('SHOWDOWN')) {
         return { ok: false, error: { code: 'WRONG_PHASE', message: 'A showdown choice can only be submitted during the Final Showdown' } };
       }
-      submitShowdownChoice(draft, seatIndex, action.cardId, recorder);
+      submitShowdownChoice(draft, seatIndex, action.cardId, recorder, at);
       return commit(state, draft, recorder);
     }
 
@@ -1093,6 +1417,25 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
       return commit(state, draft, recorder);
     }
 
+    if (action.type === 'RESPOND_NEGOTIATION') {
+      if (draft.phase.startsWith('SHOWDOWN')) {
+        return { ok: false, error: { code: 'WRONG_PHASE', message: 'Negotiations cannot be resolved during the showdown' } };
+      }
+      if (action.response !== 'ACCEPT' && action.response !== 'DECLINE') {
+        return { ok: false, error: { code: 'ILLEGAL_ACTION', message: 'Unknown negotiation response' } };
+      }
+      respondNegotiation(
+        draft,
+        seatIndex,
+        action.proposalId,
+        action.response,
+        action.returnCardId,
+        recorder,
+        at,
+      );
+      return commit(state, draft, recorder);
+    }
+
     if (draft.phase.startsWith('SHOWDOWN')) {
       // During the Final Showdown only secret submissions and forfeits are legal;
       // every other action (including normal turn actions) is out of phase.
@@ -1124,8 +1467,13 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
           return { ok: false, error: { code: 'DECK_NOT_EMPTY', message: 'Draw from the deck first' } };
         }
         const target = draft.seats[action.targetSeat];
-        if (!target || target.status !== 'ACTIVE' || target.seatIndex === seatIndex || target.hand.length === 0) {
-          return { ok: false, error: { code: 'TARGET_INVALID', message: 'Choose an active opponent with cards' } };
+        if (
+          !target ||
+          target.status !== 'ACTIVE' ||
+          target.seatIndex === seatIndex ||
+          !hasUnreservedHandCard(draft, action.targetSeat)
+        ) {
+          return { ok: false, error: { code: 'TARGET_INVALID', message: 'Choose an active opponent with available cards' } };
         }
         drawFromHand(draft, seatIndex, action.targetSeat, recorder, at, rng);
         break;
@@ -1201,6 +1549,26 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
         });
         break;
       }
+      case 'PROPOSE_NEGOTIATION': {
+        // N-10: the active player may negotiate in the pre-draw social window;
+        // there is no blocking AWAITING_NEGOTIATION phase.
+        if (draft.phase !== 'AWAITING_DRAW' && draft.phase !== 'AWAITING_TARGET') {
+          return { ok: false, error: { code: 'WRONG_PHASE', message: 'A negotiation can only be proposed before the draw' } };
+        }
+        if (draft.seats[action.targetSeat] === undefined) {
+          return { ok: false, error: { code: 'TARGET_INVALID', message: 'Choose an active opponent' } };
+        }
+        proposeNegotiation(
+          draft,
+          seatIndex,
+          action.targetSeat,
+          action.offeredCardId,
+          action.requestedCardId,
+          recorder,
+          at,
+        );
+        break;
+      }
       case 'PLAY_ABILITY': {
         const ability = action.ability;
         const cost = abilityCost(ability);
@@ -1222,7 +1590,7 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
           draft.phase = 'AWAITING_DISCARD';
           draft.pending = {
             type: 'DISCARD',
-            options: [...seatAt(draft, seatIndex).hand.filter((cardId) => !isJoker(cardId)), drawn.cardId],
+            options: [...legalHandDiscards(draft, seatIndex), drawn.cardId],
           };
         } else if (ability === 'JACK') {
           const drawn = draft.drawn;
@@ -1255,8 +1623,13 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
             return { ok: false, error: { code: 'DECK_EMPTY', message: 'The King requires a deck card to redirect' } };
           }
           const target = draft.seats[action.targetSeat ?? -1];
-          if (!target || target.status !== 'ACTIVE' || target.seatIndex === seatIndex || target.hand.length === 0) {
-            return { ok: false, error: { code: 'TARGET_INVALID', message: 'The King needs an active opponent with cards' } };
+          if (
+            !target ||
+            target.status !== 'ACTIVE' ||
+            target.seatIndex === seatIndex ||
+            !hasUnreservedHandCard(draft, target.seatIndex)
+          ) {
+            return { ok: false, error: { code: 'TARGET_INVALID', message: 'The King needs an active opponent with available cards' } };
           }
           drawFromHand(draft, seatIndex, action.targetSeat ?? -1, recorder, at, rng);
         }

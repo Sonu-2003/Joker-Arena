@@ -28,6 +28,12 @@ export const V2_CHALLENGE_COST = 1;
 export const V2_TRUE_CLAIM_RESOLVE_GAIN = 1;
 export const V2_FALSE_CLAIM_INFLUENCE_PENALTY = 1;
 
+/**
+ * Owner-approved D-1 (2026-12-09): one Influence is charged when a negotiation
+ * is proposed and is never refunded on decline, expiry, or cancellation.
+ */
+export const V2_NEGOTIATION_COST = 1;
+
 export interface V2GameConfig {
   readonly minPlayers: number;
   readonly maxPlayers: number;
@@ -154,12 +160,48 @@ export interface V2ActiveClaim extends V2Claim {
   readonly drawnCard: CardId | null;
 }
 
+/**
+ * Negotiation lifecycle (owner-approved N-2/N-14):
+ *
+ * `PENDING` → proposal is open, both cards reserved, Influence charged.
+ * `CONSENTED` → the named target has accepted and supplied the return card;
+ *               consent is recorded privately; no card movement yet.
+ * `ACCEPTED`  → the atomic swap executed at the post-judgement/pre-victory
+ *               negotiation execution window; public `EXCHANGE` emitted.
+ * `DECLINED` / `EXPIRED` / `CANCELLED` → resolved without card movement.
+ *
+ * Consent is deferred: `RESPOND_NEGOTIATION ACCEPT` records `CONSENTED` only.
+ * The actual exchange happens later in `executeConsentedNegotiations`, which
+ * runs after claim judgement and before the victory check (frozen v2.2 loop,
+ * edge 4 / edge 37 / N-10 / N-12).
+ */
+export type V2NegotiationStatus = 'PENDING' | 'CONSENTED' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED';
+
+export type V2NegotiationResponse = 'ACCEPT' | 'DECLINE';
+
+/**
+ * One card-for-card negotiation proposal (owner-approved N-1/N-2/N-5):
+ * a strict 1-for-1 exchange that reserves both named cards until it resolves.
+ * Proposals live in the `negotiations` collection, never in the single
+ * `pending` slot, so distinct player pairs can hold proposals simultaneously.
+ *
+ * Lifecycle: `PENDING` (open, reserved) → `CONSENTED` (target accepted,
+ * return card supplied, consent recorded privately, no movement) →
+ * `ACCEPTED` (atomic swap executed post-judgement/pre-victory) or a terminal
+ * status (`DECLINED` / `EXPIRED` / `CANCELLED`) with no card movement.
+ */
 export interface V2Negotiation {
   readonly proposalId: string;
   readonly fromSeat: number;
   readonly toSeat: number;
-  readonly offeredCards: readonly CardId[];
-  readonly status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'EXPIRED';
+  /** The proposer's own card, reserved while the proposal is pending. */
+  readonly offeredCard: CardId;
+  /** The target's card the proposer asked for, reserved while pending. */
+  readonly requestedCard: CardId;
+  readonly status: V2NegotiationStatus;
+  /** Turn on which the proposal was made; used for per-turn limits and expiry. */
+  readonly turnNumber: number;
+  readonly createdAt: number;
 }
 
 export interface V2MatchPending {
@@ -212,6 +254,8 @@ export interface V2GameState {
   readonly drawn: V2DrawnCard | null;
   readonly pending: V2Pending | null;
   readonly claim: V2ActiveClaim | null;
+  /** All negotiation proposals ever made this game, including resolved history. */
+  readonly negotiations: readonly V2Negotiation[];
   readonly showdown: V2ShowdownState | null;
   readonly deadlineAt: number | null;
   readonly version: number;
@@ -243,6 +287,10 @@ export type V2EventType =
   | 'CLAIM_JUDGED'
   | 'CHALLENGE'
   | 'NEGOTIATION_PROPOSED'
+  | 'NEGOTIATION_CONSENTED'
+  | 'NEGOTIATION_DECLINED'
+  | 'NEGOTIATION_EXPIRED'
+  | 'NEGOTIATION_CANCELLED'
   | 'EXCHANGE'
   | 'EVENT_APPLIED'
   | 'SHOWDOWN_STARTED'
@@ -296,7 +344,19 @@ export type V2Action =
   | (V2ActionBase & { readonly type: 'SUBMIT_SHOWDOWN_CHOICE'; readonly cardId: CardId })
   | (V2ActionBase & { readonly type: 'PLAY_ABILITY'; readonly ability: V2AbilityId; readonly targetSeat?: number; readonly targetCard?: CardId })
   | (V2ActionBase & { readonly type: 'DECLARE_CLAIM'; readonly claimType: V2ClaimType; readonly cardId?: CardId })
-  | (V2ActionBase & { readonly type: 'CHALLENGE'; readonly claimId?: string });
+  | (V2ActionBase & { readonly type: 'CHALLENGE'; readonly claimId?: string })
+  | (V2ActionBase & {
+      readonly type: 'PROPOSE_NEGOTIATION';
+      readonly targetSeat: number;
+      readonly offeredCardId: CardId;
+      readonly requestedCardId: CardId;
+    })
+  | (V2ActionBase & {
+      readonly type: 'RESPOND_NEGOTIATION';
+      readonly proposalId: string;
+      readonly response: V2NegotiationResponse;
+      readonly returnCardId?: CardId;
+    });
 
 export type V2ReduceResult =
   | { readonly ok: true; readonly state: V2GameState; readonly events: readonly V2GameEvent[] }

@@ -16,8 +16,10 @@
  *   `SHOWDOWN`) and never for `ABANDONED`.
  * - D-6 showdown: secret choices are shown only to their owner until the reveal
  *   phase.
- * - N-7 negotiation visibility: negotiation payloads are withheld entirely
- *   until the mechanic is specified.
+ * - N-7 negotiation visibility (owner-approved 2026-12-09): open, declined,
+ *   expired and cancelled proposals are participant-only; an accepted exchange
+ *   is public for its occurrence and participants, with exchanged card
+ *   identities withheld from non-participants.
  * - D-10 event catalogue: event payloads are withheld entirely until the
  *   catalogue is specified.
  *
@@ -37,6 +39,7 @@ import type {
   V2GameEvent,
   V2GameState,
   V2JokerCustodyEntry,
+  V2NegotiationStatus,
   V2Phase,
   V2Resources,
   V2SeatStatus,
@@ -85,6 +88,22 @@ export type V2RedactedPending = V2RedactedPendingMatch | V2RedactedPendingDiscar
 export interface V2RedactedShowdown {
   readonly contenders: readonly number[];
   readonly secretChoices: Readonly<Record<number, CardId>>;
+}
+
+/**
+ * A negotiated exchange as seen by one viewer. Participants see every entry
+ * (including private declines/expiries) with card identities; non-participants
+ * see only accepted exchanges and never the card identities.
+ */
+export interface V2RedactedNegotiation {
+  readonly proposalId: string;
+  readonly fromSeat: number;
+  readonly toSeat: number;
+  readonly status: V2NegotiationStatus;
+  readonly turnNumber: number;
+  readonly createdAt: number;
+  readonly offeredCard: CardId | null;
+  readonly requestedCard: CardId | null;
 }
 
 export interface V2RedactedRevealedHand {
@@ -137,6 +156,7 @@ export interface V2RedactedState {
   readonly pending: V2RedactedPending | null;
   readonly drawn: V2DrawnCard | null;
   readonly claim: V2RedactedClaim | null;
+  readonly negotiations: readonly V2RedactedNegotiation[];
   readonly showdown: V2RedactedShowdown | null;
 }
 
@@ -193,6 +213,31 @@ function redactedShowdown(
     secretChoices[seat] = cardId;
   }
   return { contenders: [...showdown.contenders], secretChoices };
+}
+
+function redactedNegotiations(state: V2GameState, viewerIndex: number | null): V2RedactedNegotiation[] {
+  return state.negotiations
+    .filter(
+      (negotiation) =>
+        negotiation.status === 'ACCEPTED' ||
+        (viewerIndex !== null &&
+          (negotiation.fromSeat === viewerIndex || negotiation.toSeat === viewerIndex)),
+    )
+    .map((negotiation) => {
+      const participant =
+        viewerIndex !== null &&
+        (negotiation.fromSeat === viewerIndex || negotiation.toSeat === viewerIndex);
+      return {
+        proposalId: negotiation.proposalId,
+        fromSeat: negotiation.fromSeat,
+        toSeat: negotiation.toSeat,
+        status: negotiation.status,
+        turnNumber: negotiation.turnNumber,
+        createdAt: negotiation.createdAt,
+        offeredCard: participant ? negotiation.offeredCard : null,
+        requestedCard: participant ? negotiation.requestedCard : null,
+      };
+    });
 }
 
 function redactedRevealedHands(state: V2GameState): V2RedactedRevealedHand[] {
@@ -264,6 +309,7 @@ export function redactV2State(state: V2GameState, viewerSeat: number | null): V2
     pending: isViewerActive ? redactedPending(state.pending) : null,
     drawn: isViewerActive && state.drawn ? { ...state.drawn } : null,
     claim: redactedClaim(state, viewerIndex),
+    negotiations: redactedNegotiations(state, viewerIndex),
     showdown: state.showdown ? redactedShowdown(state.showdown, viewerIndex, state.phase) : null,
   };
 }
@@ -508,9 +554,40 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
         claimantSeat: pickNumber(payload, 'claimantSeat'),
       };
     case 'NEGOTIATION_PROPOSED':
+    case 'NEGOTIATION_CONSENTED':
+    case 'NEGOTIATION_DECLINED':
+    case 'NEGOTIATION_EXPIRED':
+    case 'NEGOTIATION_CANCELLED': {
+      // N-7: participant-only. Even if a caller mislabels one of these events
+      // PUBLIC, a non-participant gets an empty payload.
+      const fromSeat = pickNumber(payload, 'fromSeat');
+      const toSeat = pickNumber(payload, 'toSeat');
+      const participant =
+        viewerIndex !== null && (fromSeat === viewerIndex || toSeat === viewerIndex);
+      if (!participant) return {};
+      return {
+        proposalId: pickString(payload, 'proposalId'),
+        fromSeat,
+        toSeat,
+        offeredCard: pickString(payload, 'offeredCard'),
+        requestedCard: pickString(payload, 'requestedCard'),
+        turnNumber: pickNumber(payload, 'turnNumber'),
+        at: pickNumber(payload, 'at'),
+        reason: pickString(payload, 'reason'),
+      };
+    }
     case 'EXCHANGE':
+      // N-7: the accepted exchange is public for occurrence and participants;
+      // card identities are never part of this payload.
+      return {
+        proposalId: pickString(payload, 'proposalId'),
+        fromSeat: pickNumber(payload, 'fromSeat'),
+        toSeat: pickNumber(payload, 'toSeat'),
+        turnNumber: pickNumber(payload, 'turnNumber'),
+        at: pickNumber(payload, 'at'),
+      };
     case 'EVENT_APPLIED':
-      // N-7 and D-10 are unresolved.
+      // D-10 remains unresolved.
       return {};
     case 'SHOWDOWN_RESOLVED':
       // E5 (owner-approved): revealed selections stay public in the terminal

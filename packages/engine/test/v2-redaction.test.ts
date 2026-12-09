@@ -126,8 +126,56 @@ const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
     'drawnCard',
   ],
   CHALLENGE: ['claimId', 'challengerSeat', 'claimantSeat'],
-  NEGOTIATION_PROPOSED: [],
-  EXCHANGE: [],
+  NEGOTIATION_PROPOSED: [
+    'proposalId',
+    'fromSeat',
+    'toSeat',
+    'offeredCard',
+    'requestedCard',
+    'turnNumber',
+    'at',
+    'reason',
+  ],
+  NEGOTIATION_CONSENTED: [
+    'proposalId',
+    'fromSeat',
+    'toSeat',
+    'offeredCard',
+    'requestedCard',
+    'turnNumber',
+    'at',
+  ],
+  NEGOTIATION_DECLINED: [
+    'proposalId',
+    'fromSeat',
+    'toSeat',
+    'offeredCard',
+    'requestedCard',
+    'turnNumber',
+    'at',
+    'reason',
+  ],
+  NEGOTIATION_EXPIRED: [
+    'proposalId',
+    'fromSeat',
+    'toSeat',
+    'offeredCard',
+    'requestedCard',
+    'turnNumber',
+    'at',
+    'reason',
+  ],
+  NEGOTIATION_CANCELLED: [
+    'proposalId',
+    'fromSeat',
+    'toSeat',
+    'offeredCard',
+    'requestedCard',
+    'turnNumber',
+    'at',
+    'reason',
+  ],
+  EXCHANGE: ['proposalId', 'fromSeat', 'toSeat', 'turnNumber', 'at'],
   EVENT_APPLIED: [],
   SHOWDOWN_STARTED: ['contenders', 'turnNumber', 'jokerHolderSeat'],
   SHOWDOWN_RESOLVED: ['winnerSeat', 'contenders', 'choices', 'reason'],
@@ -573,11 +621,7 @@ describe('v2 event redaction', () => {
   });
 
   it('fails closed for unimplemented and unknown event types', () => {
-    const failClosed = [
-      'NEGOTIATION_PROPOSED',
-      'EXCHANGE',
-      'EVENT_APPLIED',
-    ] as const;
+    const failClosed = ['EVENT_APPLIED'] as const;
     for (const type of failClosed) {
       const [redacted] = redactV2Events(
         [event(type, 'PUBLIC', null, { secret: 'LEAK', effect: 'LEAK' })],

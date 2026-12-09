@@ -244,6 +244,12 @@ approvals recorded in `v2-remaining-decision-register.md`. No recommendation was
 Batch 2G verification suite is re-run against the approved contract and the implementation work itself is
 started in a later batch.
 
+**Implementation note (Batch 2K.2):** the negotiation contract is implemented with deferred consent. The
+target's `RESPOND_NEGOTIATION ACCEPT` records consent (`CONSENTED`) only; the atomic swap and public
+`EXCHANGE` execute after `judgeClaim` and before the victory check (`executeConsentedNegotiations`). This
+reads N-2/N-8/N-14's "at execution" together with N-10/N-12, edge 4/37 and the frozen loop
+(`phase0-design-lock.md` §4.2). See `v2-remaining-decision-register.md` §A for the resolved interpretation.
+
 ---
 
 ## 6. Random events

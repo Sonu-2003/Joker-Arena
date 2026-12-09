@@ -181,6 +181,73 @@ export function assertV2Invariants(state: V2GameState): void {
     }
   }
 
+  const proposalIds = new Set<string>();
+  const proposalTurns = new Set<string>();
+  const openPairs = new Set<string>();
+  const reservedCards = new Set<CardId>();
+  const negotiationStatuses = new Set([
+    'PENDING',
+    'CONSENTED',
+    'ACCEPTED',
+    'DECLINED',
+    'EXPIRED',
+    'CANCELLED',
+  ]);
+  for (const negotiation of state.negotiations) {
+    if (proposalIds.has(negotiation.proposalId)) fail('Duplicate negotiation proposal id');
+    proposalIds.add(negotiation.proposalId);
+    if (!Number.isInteger(negotiation.fromSeat) || !Number.isInteger(negotiation.toSeat)) {
+      fail('Negotiation names a non-integer seat');
+    }
+    if (negotiation.fromSeat === negotiation.toSeat) fail('A negotiation cannot target its proposer');
+    const from = state.seats[negotiation.fromSeat];
+    const to = state.seats[negotiation.toSeat];
+    if (!from || !to || from.status === 'EMPTY' || to.status === 'EMPTY') {
+      fail('Negotiation names an invalid seat');
+    }
+    if (!negotiationStatuses.has(negotiation.status)) fail('Negotiation has an unknown status');
+    if (!ALL_CARDS.some((card) => card.id === negotiation.offeredCard)) fail('Negotiation offers an unknown card');
+    if (!ALL_CARDS.some((card) => card.id === negotiation.requestedCard)) fail('Negotiation requests an unknown card');
+    if (isJoker(negotiation.offeredCard) || isJoker(negotiation.requestedCard)) {
+      fail('A negotiation names the Joker');
+    }
+    if (negotiation.turnNumber < 1) fail('Negotiation has an invalid turn number');
+    const turnKey = `${negotiation.fromSeat}:${negotiation.turnNumber}`;
+    if (proposalTurns.has(turnKey)) fail('A seat made more than one proposal in the same turn');
+    proposalTurns.add(turnKey);
+
+    const isOpen = negotiation.status === 'PENDING' || negotiation.status === 'CONSENTED';
+    if (
+      isOpen &&
+      (state.phase === 'GAME_OVER' || state.phase.startsWith('SHOWDOWN'))
+    ) {
+      fail('An open negotiation survived into a terminal phase');
+    }
+    if (!isOpen) continue;
+    if (from.status !== 'ACTIVE') fail('Negotiation proposer is not active');
+    if (to.status !== 'ACTIVE') fail('Negotiation target is not active');
+    if (!from.hand.includes(negotiation.offeredCard)) fail('Offered negotiation card is not in the proposer hand');
+    if (!to.hand.includes(negotiation.requestedCard)) fail('Requested negotiation card is not in the target hand');
+    if (reservedCards.has(negotiation.offeredCard) || reservedCards.has(negotiation.requestedCard)) {
+      fail('A card is reserved by more than one negotiation');
+    }
+    reservedCards.add(negotiation.offeredCard);
+    reservedCards.add(negotiation.requestedCard);
+    const pairKey = negotiation.fromSeat < negotiation.toSeat
+      ? `${negotiation.fromSeat}-${negotiation.toSeat}`
+      : `${negotiation.toSeat}-${negotiation.fromSeat}`;
+    if (openPairs.has(pairKey)) fail('A player pair has more than one open proposal');
+    openPairs.add(pairKey);
+  }
+  if (state.pending?.type === 'NEGOTIATION') {
+    fail('Negotiation must not occupy the single pending slot');
+  }
+  if (state.pending && (state.pending.type === 'MATCH' || state.pending.type === 'DISCARD')) {
+    for (const option of state.pending.options) {
+      if (reservedCards.has(option)) fail('A reserved card is offered as a pending option');
+    }
+  }
+
   if (state.phase.startsWith('SHOWDOWN')) {
     if (!state.showdown) fail('A Final Showdown phase requires showdown state');
     const contenders = state.showdown.contenders;

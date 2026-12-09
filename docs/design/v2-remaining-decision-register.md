@@ -97,6 +97,20 @@ negotiation action, cost constant, reducer branch, reservation, or expiry. `NEGO
 |---|---|
 | D-1, N-1…N-14 | **APPROVED (2026-12-09)** |
 
+**Implementation note (Batch 2K.2) — deferred consent, resolved interpretation:**
+N-2/N-8/N-14 use the phrase "at execution". Read together with N-10, N-12, edge 4 and edge 37
+(`spec-v22.md`) and the frozen core loop (`phase0-design-lock.md` §4.2: "resolution (abilities, claim
+judgment) → negotiation execution → victory check"), "execution" is the *post-judgement negotiation
+execution step*, not the target's response action. Implemented as:
+- `RESPOND_NEGOTIATION ACCEPT` validates the return card and records consent (`CONSENTED`); it moves no
+  cards and emits no public `EXCHANGE`.
+- After `judgeClaim`, `executeConsentedNegotiations` revalidates (N-8/N-9) and performs the atomic swap,
+  marking `ACCEPTED` and emitting the public `EXCHANGE`.
+- `PENDING` and `CONSENTED` are both open for reservation, pair-limit and turn-limit purposes; decline,
+  expiry, cancellation and showdown/game-over cleanup release them. `AWAITING_NEGOTIATION` stays unused.
+This resolves the wording as an interpretation of the approved decisions; no new decision was made and
+no contradiction remains.
+
 ---
 
 ## B. Random events — PROPOSED (not approved)
