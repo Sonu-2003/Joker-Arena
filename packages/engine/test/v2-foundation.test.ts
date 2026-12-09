@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createV2Game, reduceV2 } from '../src/v2/v2engine.js';
 import { assertV2Invariants } from '../src/v2/v2invariants.js';
 import { V2_RULESET_ID, V2_START_INFLUENCE, V2_START_RESOLVE } from '../src/v2/v2types.js';
-import { ALL_CARDS, JOKER_ID } from '../src/index.js';
+import { ALL_CARDS, JOKER_ID, RANKS, rankOf } from '../src/index.js';
 import type { CardId } from '../src/index.js';
 import type { V2Action, V2CreateGameInput, V2GameState } from '../src/v2/v2types.js';
 
@@ -36,7 +36,7 @@ function startV2(input: Partial<V2CreateGameInput> = {}): V2GameState {
 function actionFor(
   state: V2GameState,
   seatIndex: number,
-  type: 'DRAW_FROM_DECK' | 'DRAW_FROM_HAND' | 'CHOOSE_MATCH' | 'CHOOSE_DISCARD' | 'FORFEIT',
+  type: 'DRAW_FROM_DECK' | 'DRAW_FROM_HAND' | 'CHOOSE_MATCH' | 'CHOOSE_DISCARD' | 'SUBMIT_SHOWDOWN_CHOICE' | 'FORFEIT',
   extra: { cardId?: CardId; targetSeat?: number } = {},
 ): V2Action {
   const seat = state.seats[seatIndex];
@@ -45,7 +45,7 @@ function actionFor(
   if (type === 'DRAW_FROM_HAND') {
     return { ...base, type, targetSeat: extra.targetSeat ?? 0 };
   }
-  if (type === 'CHOOSE_MATCH' || type === 'CHOOSE_DISCARD') {
+  if (type === 'CHOOSE_MATCH' || type === 'CHOOSE_DISCARD' || type === 'SUBMIT_SHOWDOWN_CHOICE') {
     return { ...base, type, cardId: extra.cardId ?? JOKER_ID };
   }
   return { ...base, type };
@@ -123,12 +123,159 @@ describe('v2 engine foundation', () => {
     const holder = state.seats[holderSeat];
     if (!holder?.playerId) throw new Error('No holder');
 
+    expect(state.jokerCustody).toHaveLength(1);
+    expect(state.jokerCustody[0]).toMatchObject({
+      seq: 1,
+      fromSeat: null,
+      toSeat: holderSeat,
+      reason: 'DEAL',
+    });
+
     const result = reduceV2(state, actionFor(state, holderSeat, 'FORFEIT'), { now: 2_000 });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
     const next = result.state;
     expect(next.seats[holderSeat]?.status).toBe('LEFT');
     expect(next.jokerHolderSeat).not.toBe(holderSeat);
+
+    expect(next.jokerCustody).toHaveLength(2);
+    const forfeitEntry = next.jokerCustody[1];
+    expect(forfeitEntry).toMatchObject({
+      seq: 2,
+      fromSeat: holderSeat,
+      toSeat: next.jokerHolderSeat,
+      reason: 'FORFEIT',
+      at: 2_000,
+    });
+    expect(forfeitEntry?.turnNumber).toBe(state.turnNumber);
+    expect(() => assertV2Invariants(next)).not.toThrow();
+  });
+
+  it('reveals the recorded custody history through the terminal GAME_OVER event', () => {
+    const state = startV2();
+    const mutable = structuredClone(state) as unknown as MutableV2GameState;
+
+    // Leave two contenders so a single forfeit ends the game.
+    for (const seat of mutable.seats) {
+      if (seat.status === 'EMPTY' || seat.seatIndex < 2) continue;
+      for (const cardId of [...seat.hand]) {
+        mutable.discard.push({
+          cardId,
+          fromSeat: seat.seatIndex,
+          reason: 'ELIMINATION',
+          at: 1,
+          pairId: null,
+        });
+      }
+      seat.status = 'ELIMINATED';
+      seat.hand = [];
+      seat.eliminatedAt = 1;
+      seat.eliminationReason = 'ZERO_CARDS';
+    }
+
+    // Put the Joker in seat 0's hand and reset custody to match.
+    for (const seat of mutable.seats) {
+      const jokerIndex = seat.hand.indexOf(JOKER_ID);
+      if (jokerIndex !== -1) seat.hand.splice(jokerIndex, 1);
+    }
+    mutable.deck = mutable.deck.filter((cardId) => cardId !== JOKER_ID);
+    mutable.discard = mutable.discard.filter((entry) => entry.cardId !== JOKER_ID);
+    const jokerHolder = mutable.seats[0];
+    if (!jokerHolder) throw new Error('No seat 0');
+    jokerHolder.hand.push(JOKER_ID);
+    mutable.jokerHolderSeat = 0;
+    mutable.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+    ];
+    mutable.activeSeat = 0;
+    mutable.phase = 'AWAITING_DRAW';
+    mutable.source = 'DECK';
+    mutable.drawn = null;
+    mutable.pending = null;
+
+    const result = reduceV2(mutable as unknown as V2GameState, actionFor(mutable as unknown as V2GameState, 0, 'FORFEIT'), {
+      now: 2_000,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+
+    expect(result.state.phase).toBe('GAME_OVER');
+    expect(result.state.endReason).toBe('LAST_WITH_JOKER');
+    expect(result.state.jokerCustody).toEqual([
+      { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+      { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT', turnNumber: 1, at: 2_000 },
+    ]);
+    expect(result.state.jokerHolderSeat).toBe(1);
+
+    const gameOver = result.events.find((entry) => entry.type === 'GAME_OVER');
+    expect(gameOver?.payload.jokerCustody).toEqual(result.state.jokerCustody);
+    expect(gameOver?.payload.jokerHolderSeat).toBe(1);
+  });
+
+  it('withholds custody from the ABANDONED terminal payload while preserving the internal log', () => {
+    const state = startV2();
+    const mutable = structuredClone(state) as unknown as MutableV2GameState;
+
+    // Leave a single active Joker holder so forfeiting abandons the table.
+    for (const seat of mutable.seats) {
+      if (seat.status === 'EMPTY' || seat.seatIndex === 0) continue;
+      for (const cardId of [...seat.hand]) {
+        mutable.discard.push({
+          cardId,
+          fromSeat: seat.seatIndex,
+          reason: 'ELIMINATION',
+          at: 1,
+          pairId: null,
+        });
+      }
+      seat.status = 'ELIMINATED';
+      seat.hand = [];
+      seat.eliminatedAt = 1;
+      seat.eliminationReason = 'ZERO_CARDS';
+    }
+
+    for (const seat of mutable.seats) {
+      const jokerIndex = seat.hand.indexOf(JOKER_ID);
+      if (jokerIndex !== -1) seat.hand.splice(jokerIndex, 1);
+    }
+    mutable.deck = mutable.deck.filter((cardId) => cardId !== JOKER_ID);
+    mutable.discard = mutable.discard.filter((entry) => entry.cardId !== JOKER_ID);
+    const holder = mutable.seats[0];
+    if (!holder) throw new Error('No seat 0');
+    holder.hand.push(JOKER_ID);
+    mutable.jokerHolderSeat = 0;
+    mutable.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+    ];
+    mutable.activeSeat = 0;
+    mutable.phase = 'AWAITING_DRAW';
+    mutable.source = 'DECK';
+    mutable.drawn = null;
+    mutable.pending = null;
+
+    const result = reduceV2(
+      mutable as unknown as V2GameState,
+      actionFor(mutable as unknown as V2GameState, 0, 'FORFEIT'),
+      { now: 2_000 },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+
+    expect(result.state.phase).toBe('GAME_OVER');
+    expect(result.state.endReason).toBe('ABANDONED');
+    // Internal append-only history is preserved.
+    expect(result.state.jokerCustody).toHaveLength(2);
+    expect(result.state.jokerCustody[1]).toMatchObject({
+      seq: 2,
+      fromSeat: 0,
+      toSeat: null,
+      reason: 'FORFEIT',
+    });
+
+    const gameOver = result.events.find((entry) => entry.type === 'GAME_OVER');
+    expect(gameOver?.payload).not.toHaveProperty('jokerCustody');
+    expect(gameOver?.payload.reason).toBe('ABANDONED');
+    expect(gameOver?.payload).toHaveProperty('seed');
   });
 
   it('transitions two contenders into the Final Showdown', () => {
@@ -157,6 +304,9 @@ describe('v2 engine foundation', () => {
     const jokerHolder = contenders[0] ?? 0;
     mutable.seats[jokerHolder]?.hand.push(JOKER_ID);
     mutable.jokerHolderSeat = jokerHolder;
+    mutable.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: jokerHolder, reason: 'DEAL', turnNumber: mutable.turnNumber, at: 1_000 },
+    ];
 
     const actor = mutable.seats[mutable.activeSeat];
     if (!actor?.playerId) throw new Error('No actor');
@@ -194,5 +344,218 @@ describe('v2 engine foundation', () => {
   it('passes invariant checks on committed v2 states', () => {
     const state = startV2();
     expect(() => assertV2Invariants(state)).not.toThrow();
+  });
+
+  function setupShowdown(): V2GameState {
+    const state = startV2();
+    const mutable = structuredClone(state) as unknown as MutableV2GameState;
+    const holder = mutable.seats[0];
+    if (!holder) throw new Error('No holder seat');
+    // Consolidate the Joker onto seat 0 before eliminating the other seats so it
+    // is never discarded with an eliminated hand.
+    for (const seat of mutable.seats) {
+      const jokerIndex = seat.hand.indexOf(JOKER_ID);
+      if (jokerIndex === -1) continue;
+      seat.hand.splice(jokerIndex, 1);
+    }
+    const deckJokerIndex = mutable.deck.indexOf(JOKER_ID);
+    if (deckJokerIndex !== -1) mutable.deck.splice(deckJokerIndex, 1);
+    holder.hand.push(JOKER_ID);
+    for (const seat of mutable.seats) {
+      if (seat.seatIndex < 2) continue;
+      if (seat.status === 'EMPTY') continue;
+      for (const cardId of [...seat.hand]) {
+        mutable.discard.push({ cardId, fromSeat: seat.seatIndex, reason: 'ELIMINATION', at: 1, pairId: null });
+      }
+      seat.hand = [];
+      seat.status = 'ELIMINATED';
+      seat.eliminatedAt = 1;
+      seat.eliminationReason = 'ZERO_CARDS';
+    }
+    mutable.jokerHolderSeat = 0;
+    mutable.jokerCustody = [{ seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 }];
+    mutable.phase = 'SHOWDOWN_SETUP';
+    mutable.showdown = { contenders: [0, 1], secretChoices: {} };
+    mutable.pending = null;
+    mutable.claim = null;
+    mutable.activeSeat = 0;
+    mutable.source = 'HAND';
+    mutable.drawn = null;
+    return mutable as unknown as V2GameState;
+  }
+
+  /**
+   * Guarantees a matching card in seat 1's hand by swapping one in from the deck
+   * (card conservation preserved), so the showdown comparison is deterministic.
+   */
+  function ensureOpponentCard(
+    state: V2GameState,
+    matches: (cardId: CardId) => boolean,
+  ): { state: V2GameState; card: CardId } {
+    const mutable = structuredClone(state) as unknown as MutableV2GameState;
+    const opponent = mutable.seats[1];
+    if (!opponent) throw new Error('No opponent seat');
+    const inHand = opponent.hand.find((cardId) => cardId !== JOKER_ID && matches(cardId));
+    if (inHand) return { state, card: inHand };
+    const deckIndex = mutable.deck.findIndex((cardId) => matches(cardId));
+    const incoming = deckIndex === -1 ? undefined : mutable.deck[deckIndex];
+    const swapOut = opponent.hand.find((cardId) => cardId !== JOKER_ID);
+    if (!incoming || !swapOut) throw new Error('No matching card is available to place');
+    opponent.hand[opponent.hand.indexOf(swapOut)] = incoming;
+    mutable.deck[deckIndex] = swapOut;
+    return { state: mutable as unknown as V2GameState, card: incoming };
+  }
+
+  function standardCardAt(state: V2GameState, seatIndex: number): CardId {
+    const card = state.seats[seatIndex]?.hand.find((cardId) => cardId !== JOKER_ID);
+    if (!card) throw new Error(`No standard card at seat ${seatIndex}`);
+    return card;
+  }
+
+  function rankIndex(cardId: CardId): number {
+    const rank = rankOf(cardId);
+    return rank === null ? -1 : RANKS.indexOf(rank);
+  }
+
+  it('submits secret showdown choices independently and reveals only after both have submitted', () => {
+    const state = setupShowdown();
+    const opponentCard = standardCardAt(state, 1);
+
+    const first = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 2_000 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(`${first.error.code}: ${first.error.message}`);
+    // The first submission stays secret: still in setup, only the owner's choice recorded.
+    expect(first.state.phase).toBe('SHOWDOWN_SETUP');
+    expect(first.state.showdown?.secretChoices).toEqual({ 0: JOKER_ID });
+    expect(first.events.some((entry) => entry.type === 'SHOWDOWN_RESOLVED')).toBe(false);
+
+    const second = reduceV2(first.state, actionFor(first.state, 1, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: opponentCard }), { now: 3_000 });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error(`${second.error.code}: ${second.error.message}`);
+    expect(second.state.phase).toBe('GAME_OVER');
+    expect(second.state.endReason).toBe('SHOWDOWN');
+    expect(second.state.winnerSeat).toBe(0);
+    const resolved = second.events.find((entry) => entry.type === 'SHOWDOWN_RESOLVED');
+    expect(resolved?.payload).toMatchObject({ winnerSeat: 0, choices: { 0: JOKER_ID, 1: opponentCard } });
+  });
+
+  it('rejects invalid, duplicate, unauthorized and out-of-phase showdown submissions', () => {
+    const preGame = startV2();
+    const outOfPhase = reduceV2(preGame, actionFor(preGame, preGame.activeSeat, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 2_000 });
+    expect(outOfPhase.ok).toBe(false);
+    if (outOfPhase.ok) return;
+    expect(outOfPhase.error.code).toBe('WRONG_PHASE');
+
+    const state = setupShowdown();
+    const notInHand = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: state.deck[0] ?? '2C' }), { now: 2_000 });
+    expect(notInHand.ok).toBe(false);
+    if (notInHand.ok) return;
+    expect(notInHand.error.code).toBe('ILLEGAL_ACTION');
+
+    const nonHolderJoker = reduceV2(state, actionFor(state, 1, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 2_000 });
+    expect(nonHolderJoker.ok).toBe(false);
+    if (nonHolderJoker.ok) return;
+    expect(nonHolderJoker.error.code).toBe('ILLEGAL_ACTION');
+
+    const first = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 2_000 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(`${first.error.code}: ${first.error.message}`);
+    const duplicate = reduceV2(first.state, actionFor(first.state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 3_000 });
+    expect(duplicate.ok).toBe(false);
+    if (duplicate.ok) return;
+    expect(duplicate.error.code).toBe('ILLEGAL_ACTION');
+
+    const eliminated = reduceV2(state, actionFor(state, 2, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: JOKER_ID }), { now: 3_000 });
+    expect(eliminated.ok).toBe(false);
+    if (eliminated.ok) return;
+    expect(eliminated.error.code).toBe('ILLEGAL_ACTION');
+  });
+
+  it('resolves equal-rank selections in favor of the Joker holder (S-5)', () => {
+    const base = setupShowdown();
+    const holderCard = standardCardAt(base, 0);
+    const prepared = ensureOpponentCard(base, (cardId) => rankOf(cardId) === rankOf(holderCard));
+    const state = prepared.state;
+
+    const first = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: holderCard }), { now: 2_000 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(`${first.error.code}: ${first.error.message}`);
+    const second = reduceV2(first.state, actionFor(first.state, 1, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: prepared.card }), { now: 3_000 });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error(`${second.error.code}: ${second.error.message}`);
+    expect(second.state.phase).toBe('GAME_OVER');
+    expect(second.state.endReason).toBe('SHOWDOWN');
+    expect(second.state.winnerSeat).toBe(0);
+  });
+
+  it('resolves a showdown by rank and leaves the losing contender intact (S-2/S-6)', () => {
+    const base = setupShowdown();
+    const holderCard = standardCardAt(base, 0);
+    const prepared = ensureOpponentCard(base, (cardId) => rankIndex(cardId) > rankIndex(holderCard));
+    const state = prepared.state;
+    const resourcesBefore = state.seats.map((seat) => ({ ...seat.resources }));
+    const handsBefore = state.seats.map((seat) => [...seat.hand]);
+
+    const first = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: holderCard }), { now: 2_000 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(`${first.error.code}: ${first.error.message}`);
+    const second = reduceV2(first.state, actionFor(first.state, 1, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: prepared.card }), { now: 3_000 });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error(`${second.error.code}: ${second.error.message}`);
+    expect(second.state.phase).toBe('GAME_OVER');
+    expect(second.state.endReason).toBe('SHOWDOWN');
+    expect(second.state.winnerSeat).toBe(1);
+    // No card loss and no Resolve spend.
+    expect(second.state.seats.map((seat) => [...seat.hand])).toEqual(handsBefore);
+    expect(second.state.seats.map((seat) => seat.resources)).toEqual(resourcesBefore);
+  });
+
+  it('ends an equal-rank showdown without a Joker holder as a draw (S-1)', () => {
+    const base = setupShowdown();
+    const mutable = structuredClone(base) as unknown as MutableV2GameState;
+    const holder = mutable.seats[0];
+    if (!holder) throw new Error('No holder seat');
+    const jokerIndex = holder.hand.indexOf(JOKER_ID);
+    if (jokerIndex !== -1) holder.hand.splice(jokerIndex, 1);
+    mutable.deck.push(JOKER_ID);
+    mutable.jokerHolderSeat = null;
+    mutable.jokerCustody = [];
+    const noHolder = mutable as unknown as V2GameState;
+
+    const holderCard = standardCardAt(noHolder, 0);
+    const prepared = ensureOpponentCard(noHolder, (cardId) => rankOf(cardId) === rankOf(holderCard));
+    const state = prepared.state;
+
+    const first = reduceV2(state, actionFor(state, 0, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: holderCard }), { now: 2_000 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(`${first.error.code}: ${first.error.message}`);
+    const second = reduceV2(first.state, actionFor(first.state, 1, 'SUBMIT_SHOWDOWN_CHOICE', { cardId: prepared.card }), { now: 3_000 });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error(`${second.error.code}: ${second.error.message}`);
+    expect(second.state.phase).toBe('GAME_OVER');
+    expect(second.state.endReason).toBe('DRAW');
+    expect(second.state.winnerSeat).toBeNull();
+    // S-6: a draw does not strip the contenders.
+    expect(second.state.seats[0]?.status).toBe('ACTIVE');
+    expect(second.state.seats[1]?.status).toBe('ACTIVE');
+    expect(second.state.showdown?.secretChoices).toEqual({ 0: holderCard, 1: prepared.card });
+  });
+
+  it('forfeits during the showdown and transfers Joker custody to the survivor', () => {
+    const state = setupShowdown();
+    const result = reduceV2(state, actionFor(state, 0, 'FORFEIT'), { now: 2_000 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+    const next = result.state;
+    expect(next.phase).toBe('GAME_OVER');
+    expect(next.endReason).toBe('SHOWDOWN');
+    expect(next.winnerSeat).toBe(1);
+    expect(next.jokerHolderSeat).toBe(1);
+    expect(next.jokerCustody).toHaveLength(2);
+    expect(next.jokerCustody[1]).toMatchObject({ seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT' });
+    const gameOver = result.events.find((entry) => entry.type === 'GAME_OVER');
+    expect(gameOver?.payload).toMatchObject({ reason: 'SHOWDOWN', winnerSeat: 1 });
+    const custody = gameOver?.payload.jokerCustody as Array<{ seq: number }> | null;
+    expect(custody?.map((entry) => entry.seq)).toEqual([1, 2]);
   });
 });

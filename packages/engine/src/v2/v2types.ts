@@ -61,6 +61,25 @@ export type V2EliminationReason = 'ZERO_CARDS' | 'JOKER_TAKEN' | 'FORFEIT' | 'KI
 
 export type V2EndReason = 'LAST_WITH_JOKER' | 'SHOWDOWN' | 'DRAW' | 'ABANDONED';
 
+/**
+ * End reasons that represent a normally completed game. `ABANDONED` is
+ * deliberately excluded: the owner-approved D-4 clarification (2026-12-09)
+ * restricts Joker custody disclosure to normal completion, so abandonment must
+ * never reveal the history. The list is an allowlist so an unknown/future reason
+ * fails closed.
+ */
+export type V2NormalEndReason = Exclude<V2EndReason, 'ABANDONED'>;
+
+export const V2_NORMAL_END_REASONS: readonly V2NormalEndReason[] = [
+  'LAST_WITH_JOKER',
+  'SHOWDOWN',
+  'DRAW',
+];
+
+export function isV2NormalEndReason(value: unknown): value is V2NormalEndReason {
+  return typeof value === 'string' && (V2_NORMAL_END_REASONS as readonly string[]).includes(value);
+}
+
 export type V2DiscardReason = 'MATCH' | 'NO_MATCH' | 'ABILITY' | 'ELIMINATION' | 'FORFEIT';
 
 export interface V2Resources {
@@ -92,6 +111,24 @@ export interface V2DrawnCard {
   readonly cardId: CardId;
   readonly from: 'DECK' | 'HAND';
   readonly targetSeat: number | null;
+}
+
+export type V2JokerCustodyReason = 'DEAL' | 'DECK_DRAW' | 'HAND_THEFT' | 'FORFEIT' | 'CODA' | 'ELIMINATION';
+
+/**
+ * One chronological Joker custody transition. The array is append-only during a
+ * game and is revealed only through the terminal GAME_OVER projection.
+ */
+export interface V2JokerCustodyEntry {
+  /** 1-based position in the custody log. */
+  readonly seq: number;
+  /** Previous holder; null when the Joker came from the deck or an unknown zone. */
+  readonly fromSeat: number | null;
+  /** New holder; null when custody is lost to an abandoned table. */
+  readonly toSeat: number | null;
+  readonly reason: V2JokerCustodyReason;
+  readonly turnNumber: number;
+  readonly at: number;
 }
 
 export type V2ClaimType = 'KEEP' | 'DISCARD' | 'DISCARD_TARGET';
@@ -170,6 +207,8 @@ export interface V2GameState {
   readonly deck: readonly CardId[];
   readonly discard: readonly V2DiscardEntry[];
   readonly jokerHolderSeat: number | null;
+  /** Complete custody log; withheld from every projection until GAME_OVER. */
+  readonly jokerCustody: readonly V2JokerCustodyEntry[];
   readonly drawn: V2DrawnCard | null;
   readonly pending: V2Pending | null;
   readonly claim: V2ActiveClaim | null;
@@ -254,6 +293,7 @@ export type V2Action =
   | (V2ActionBase & { readonly type: 'CHOOSE_MATCH'; readonly cardId: CardId })
   | (V2ActionBase & { readonly type: 'CHOOSE_DISCARD'; readonly cardId: CardId })
   | (V2ActionBase & { readonly type: 'FORFEIT' })
+  | (V2ActionBase & { readonly type: 'SUBMIT_SHOWDOWN_CHOICE'; readonly cardId: CardId })
   | (V2ActionBase & { readonly type: 'PLAY_ABILITY'; readonly ability: V2AbilityId; readonly targetSeat?: number; readonly targetCard?: CardId })
   | (V2ActionBase & { readonly type: 'DECLARE_CLAIM'; readonly claimType: V2ClaimType; readonly cardId?: CardId })
   | (V2ActionBase & { readonly type: 'CHALLENGE'; readonly claimId?: string });

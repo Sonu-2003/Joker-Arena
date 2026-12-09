@@ -637,6 +637,9 @@ describe('v2 claims and challenges', () => {
     mutable.phase = 'AWAITING_TARGET';
     mutable.activeSeat = claimant.seatIndex;
     mutable.jokerHolderSeat = target.seatIndex;
+    mutable.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: target.seatIndex, reason: 'DEAL', turnNumber: mutable.turnNumber, at: 1_000 },
+    ];
     mutable.showdown = null;
     mutable.pending = null;
     mutable.drawn = null;

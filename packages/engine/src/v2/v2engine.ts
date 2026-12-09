@@ -8,7 +8,7 @@
  */
 
 import { SEAT_COUNT, activeSeats, createSeats, dealGame, nextSeatIndex } from '../deal.js';
-import { findMatchingCards, isJoker, JOKER_ID, type CardId } from '../cards.js';
+import { findMatchingCards, isJoker, JOKER_ID, rankOf, RANKS, type CardId } from '../cards.js';
 import { commitSeed, generateSeed, normalizeSeed, SeededRng, toHex } from '../rng.js';
 import { assertV2Invariants } from './v2invariants.js';
 import type {
@@ -25,10 +25,13 @@ import type {
   V2GameError,
   V2GameEvent,
   V2GameState,
+  V2JokerCustodyEntry,
+  V2JokerCustodyReason,
   V2ReduceOptions,
   V2ReduceResult,
 } from './v2types.js';
 import {
+  isV2NormalEndReason,
   V2_CHALLENGE_COST,
   V2_CLAIM_COST,
   V2_FALSE_CLAIM_INFLUENCE_PENALTY,
@@ -132,6 +135,24 @@ function pushDiscard(
   state.discard.push({ cardId, fromSeat, reason, at, pairId });
 }
 
+function recordJokerCustody(
+  state: V2Draft,
+  fromSeat: number | null,
+  toSeat: number | null,
+  reason: V2JokerCustodyReason,
+  at: number,
+): void {
+  if (fromSeat === toSeat) return;
+  state.jokerCustody.push({
+    seq: state.jokerCustody.length + 1,
+    fromSeat,
+    toSeat,
+    reason,
+    turnNumber: state.turnNumber,
+    at,
+  });
+}
+
 function eliminateSeat(
   state: V2Draft,
   seatIndex: number,
@@ -148,7 +169,10 @@ function eliminateSeat(
   seat.status = reason === 'FORFEIT' ? 'LEFT' : 'ELIMINATED';
   seat.eliminatedAt = at;
   seat.eliminationReason = reason;
-  if (state.jokerHolderSeat === seatIndex) state.jokerHolderSeat = null;
+  if (state.jokerHolderSeat === seatIndex) {
+    recordJokerCustody(state, seatIndex, null, 'ELIMINATION', at);
+    state.jokerHolderSeat = null;
+  }
 
   if (state.claim) {
     const challengerIndex = state.claim.challengers.indexOf(seatIndex);
@@ -170,13 +194,21 @@ function revealedHands(state: V2Draft): Array<{ seat: number; status: string; ha
 }
 
 function gameOverPayload(state: V2Draft): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     winnerSeat: state.winnerSeat,
     reason: state.endReason,
     hands: revealedHands(state),
     jokerHolderSeat: state.jokerHolderSeat,
     seed: state.seed,
   };
+  // D-4 clarification (owner-approved 2026-12-09): the custody history is
+  // disclosed only for a normally completed game. ABANDONED — and any unknown
+  // terminal reason — fails closed and omits it from the terminal payload. The
+  // internal append-only log is never altered.
+  if (isV2NormalEndReason(state.endReason)) {
+    payload.jokerCustody = state.jokerCustody.map((entry) => ({ ...entry }));
+  }
+  return payload;
 }
 
 /**
@@ -330,7 +362,7 @@ function enterShowdown(state: V2Draft, recorder: Recorder): void {
  * resolves as a draw, a single remaining contender resolves through the survival
  * path, and two contenders transition into the Final Showdown.
  */
-function checkVictory(state: V2Draft, recorder: Recorder): boolean {
+function checkVictory(state: V2Draft, recorder: Recorder, at: number): boolean {
   if (state.phase === 'GAME_OVER') return true;
 
   const active = activeSeats(state.seats);
@@ -354,6 +386,7 @@ function checkVictory(state: V2Draft, recorder: Recorder): boolean {
     if (deckIndex !== -1) {
       state.deck.splice(deckIndex, 1);
       seatAt(state, winner.seatIndex).hand.push(JOKER_ID);
+      recordJokerCustody(state, null, winner.seatIndex, 'CODA', at);
       state.jokerHolderSeat = winner.seatIndex;
       recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
         fromSeat: null,
@@ -370,6 +403,7 @@ function checkVictory(state: V2Draft, recorder: Recorder): boolean {
       if (jokerIndex === -1) continue;
       seat.hand.splice(jokerIndex, 1);
       seatAt(state, winner.seatIndex).hand.push(JOKER_ID);
+      recordJokerCustody(state, seat.seatIndex, winner.seatIndex, 'CODA', at);
       state.jokerHolderSeat = winner.seatIndex;
       recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
         fromSeat: seat.seatIndex,
@@ -392,11 +426,144 @@ function checkVictory(state: V2Draft, recorder: Recorder): boolean {
   return false;
 }
 
+/**
+ * Records a contender's secret Final Showdown selection (owner-approved D-6/S-3:
+ * simultaneous secret submissions; neither choice is revealed until both have
+ * submitted). When the second contender submits, the reveal phase opens and the
+ * showdown resolves immediately.
+ */
+function submitShowdownChoice(
+  state: V2Draft,
+  seatIndex: number,
+  cardId: CardId,
+  recorder: Recorder,
+): void {
+  const showdown = state.showdown;
+  if (!showdown) throw new Rejection('WRONG_PHASE', 'No Final Showdown is open');
+  if (state.phase !== 'SHOWDOWN_SETUP') throw new Rejection('WRONG_PHASE', 'The Final Showdown is not accepting choices');
+  if (!showdown.contenders.includes(seatIndex)) {
+    throw new Rejection('ILLEGAL_ACTION', 'Only the two Final Showdown contenders may submit a choice');
+  }
+  if (Object.hasOwn(showdown.secretChoices, seatIndex)) {
+    throw new Rejection('ILLEGAL_ACTION', 'The contender already submitted a Final Showdown choice');
+  }
+  const seat = seatAt(state, seatIndex);
+  if (isJoker(cardId)) {
+    if (state.jokerHolderSeat !== seatIndex) throw new Rejection('ILLEGAL_ACTION', 'Only the Joker holder may select the Joker');
+  } else if (!seat.hand.includes(cardId)) {
+    throw new Rejection('ILLEGAL_ACTION', 'The selected Final Showdown card is not in the contender hand');
+  }
+  showdown.secretChoices = { ...showdown.secretChoices, [seatIndex]: cardId };
+
+  const submitted = Object.keys(showdown.secretChoices).length;
+  if (submitted >= showdown.contenders.length) {
+    state.phase = 'SHOWDOWN_REVEAL';
+    resolveShowdown(state, recorder);
+  }
+}
+
+function rankIndex(cardId: CardId): number {
+  const rank = rankOf(cardId);
+  return rank === null ? -1 : RANKS.indexOf(rank);
+}
+
+/**
+ * Resolves the Final Showdown from the revealed choices (owner-approved D-6/S-5/S-6:
+ * Joker-holder advantage, rank-only comparison, no card loss and no Resolve spend).
+ */
+function resolveShowdown(state: V2Draft, recorder: Recorder): void {
+  const showdown = state.showdown;
+  if (!showdown) throw new Error('No Final Showdown is open');
+  const holder = state.jokerHolderSeat;
+  const [first, second] = showdown.contenders;
+  if (first === undefined || second === undefined) throw new Error('A Final Showdown needs two contenders');
+  const firstChoice = showdown.secretChoices[first] ?? null;
+  const secondChoice = showdown.secretChoices[second] ?? null;
+
+  let winner: number | null = null;
+  if (firstChoice === JOKER_ID) {
+    // Only the Joker holder may select the Joker (validated on submission).
+    winner = first;
+  } else if (secondChoice === JOKER_ID) {
+    winner = second;
+  } else if (firstChoice !== null && secondChoice !== null) {
+    const firstRank = rankIndex(firstChoice);
+    const secondRank = rankIndex(secondChoice);
+    if (firstRank > secondRank) winner = first;
+    else if (secondRank > firstRank) winner = second;
+    else winner = holder; // S-5: equivalent selections resolve to the Joker holder (null = tie).
+  }
+
+  if (winner === null) {
+    endShowdownDraw(state, recorder);
+    return;
+  }
+
+  recorder.emit('SHOWDOWN_RESOLVED', 'PUBLIC', null, {
+    winnerSeat: winner,
+    contenders: [...showdown.contenders],
+    choices: { ...showdown.secretChoices },
+  });
+  endGame(state, recorder, winner, 'SHOWDOWN');
+}
+
+/**
+ * Ends a tied Final Showdown as a normal game draw (owner-approved D-6/S-1: the tie
+ * resolves to `GAME_OVER` with `endReason: 'DRAW'`; no internal rematch). The
+ * contenders keep their cards and resources (S-6), so no hand or custody changes.
+ */
+function endShowdownDraw(state: V2Draft, recorder: Recorder): void {
+  const showdown = state.showdown;
+  if (!showdown) throw new Error('No Final Showdown is open');
+  recorder.emit('SHOWDOWN_RESOLVED', 'PUBLIC', null, {
+    winnerSeat: null,
+    contenders: [...showdown.contenders],
+    choices: { ...showdown.secretChoices },
+  });
+  endGame(state, recorder, null, 'DRAW');
+}
+
+/**
+ * A contender forfeits the Final Showdown (owner-approved D-6/S-4): the remaining
+ * contender wins via the survival path and the Joker custody transfers to the
+ * survivor, ending the game with the normal `SHOWDOWN` end reason.
+ */
+function forfeitShowdown(state: V2Draft, seatIndex: number, recorder: Recorder, at: number): void {
+  const showdown = state.showdown;
+  if (!showdown) throw new Error('No Final Showdown is open');
+  const survivor = showdown.contenders.find((seat) => seat !== seatIndex);
+  if (survivor === undefined) throw new Error('The forfeiting seat is not a Final Showdown contender');
+
+  const seat = seatAt(state, seatIndex);
+  const heldJoker = seat.hand.includes(JOKER_ID);
+  if (heldJoker) {
+    // Detach the Joker before elimination so custody is transferred once, from the
+    // forfeiting contender straight to the survivor (no intermediate null holder).
+    removeCard(seat.hand, JOKER_ID);
+    state.jokerHolderSeat = null;
+  }
+  eliminateSeat(state, seatIndex, 'FORFEIT', recorder, at);
+  if (heldJoker) {
+    const survivorSeat = seatAt(state, survivor);
+    recordJokerCustody(state, seatIndex, survivor, 'FORFEIT', at);
+    survivorSeat.hand.push(JOKER_ID);
+    state.jokerHolderSeat = survivor;
+    recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, { fromSeat: seatIndex, toSeat: survivor, reason: 'FORFEIT' });
+  }
+  recorder.emit('SHOWDOWN_RESOLVED', 'PUBLIC', null, {
+    winnerSeat: survivor,
+    contenders: [...showdown.contenders],
+    choices: { ...showdown.secretChoices },
+    reason: 'FORFEIT',
+  });
+  endGame(state, recorder, survivor, 'SHOWDOWN');
+}
+
 function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   const from = state.activeSeat;
   const next = nextActive(state, from);
   if (next === -1) {
-    checkVictory(state, recorder);
+    checkVictory(state, recorder, at);
     if (state.phase !== 'GAME_OVER') endGame(state, recorder, null, 'DRAW');
     return;
   }
@@ -426,7 +593,7 @@ function afterDiscard(state: V2Draft, recorder: Recorder, at: number): void {
     eliminateSeat(state, seat.seatIndex, 'ZERO_CARDS', recorder, at);
   }
   judgeClaim(state, recorder, at);
-  if (checkVictory(state, recorder)) return;
+  if (checkVictory(state, recorder, at)) return;
   if (state.phase === 'GAME_OVER') return;
   if (state.phase.startsWith('SHOWDOWN')) return;
   startNextTurn(state, recorder, at);
@@ -519,6 +686,8 @@ function drawFromDeck(state: V2Draft, seatIndex: number, recorder: Recorder, at:
 
   seatAt(state, seatIndex).hand.push(card);
   state.drawn = null;
+  const previousHolder = state.jokerHolderSeat;
+  recordJokerCustody(state, previousHolder, seatIndex, 'DECK_DRAW', at);
   state.jokerHolderSeat = seatIndex;
 
   recorder.emit('JOKER_DRAWN', 'PUBLIC', null, {
@@ -527,7 +696,7 @@ function drawFromDeck(state: V2Draft, seatIndex: number, recorder: Recorder, at:
     source: 'DECK',
   });
 
-  if (checkVictory(state, recorder)) return;
+  if (checkVictory(state, recorder, at)) return;
   if (state.phase.startsWith('SHOWDOWN')) return;
   openJokerDiscard(state, seatIndex, recorder, at);
 }
@@ -563,6 +732,8 @@ function drawFromHand(
   if (isJoker(card)) {
     seatAt(state, seatIndex).hand.push(card);
     state.drawn = null;
+    const previousHolder = state.jokerHolderSeat;
+    recordJokerCustody(state, previousHolder, seatIndex, 'HAND_THEFT', at);
     state.jokerHolderSeat = seatIndex;
 
     recorder.emit('JOKER_DRAWN', 'PUBLIC', null, {
@@ -573,7 +744,7 @@ function drawFromHand(
 
     eliminateSeat(state, targetSeat, 'JOKER_TAKEN', recorder, at);
 
-    if (checkVictory(state, recorder)) return;
+    if (checkVictory(state, recorder, at)) return;
     if (state.phase.startsWith('SHOWDOWN')) return;
     openJokerDiscard(state, seatIndex, recorder, at);
     return;
@@ -654,11 +825,13 @@ function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: numb
 
   if (heldJoker) {
     if (receiver === -1) {
+      recordJokerCustody(state, seatIndex, null, 'FORFEIT', at);
       state.drawn = { cardId: JOKER_ID, from: 'DECK', targetSeat: null };
       endGame(state, recorder, null, 'ABANDONED');
       return;
     }
     const receiverSeat = seatAt(state, receiver);
+    recordJokerCustody(state, seatIndex, receiver, 'FORFEIT', at);
     receiverSeat.hand.push(JOKER_ID);
     state.jokerHolderSeat = receiver;
     recorder.emit('JOKER_TRANSFERRED', 'PUBLIC', null, {
@@ -673,7 +846,7 @@ function forfeit(state: V2Draft, seatIndex: number, recorder: Recorder, at: numb
     return;
   }
 
-  if (checkVictory(state, recorder)) return;
+  if (checkVictory(state, recorder, at)) return;
 
   if (wasActive) startNextTurn(state, recorder, at);
 }
@@ -760,6 +933,20 @@ export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
   }
 
   const source = dealt.deck.length > 0 ? 'DECK' : 'HAND';
+  const initialJokerHolderSeat = dealt.jokerHolderSeat === -1 ? null : dealt.jokerHolderSeat;
+  const initialJokerCustody: V2JokerCustodyEntry[] =
+    initialJokerHolderSeat === null
+      ? []
+      : [
+          {
+            seq: 1,
+            fromSeat: null,
+            toSeat: initialJokerHolderSeat,
+            reason: 'DEAL',
+            turnNumber: 1,
+            at: now,
+          },
+        ];
   const state: V2GameState = {
     ruleset: V2_RULESET_ID,
     schemaVersion: 2,
@@ -782,7 +969,8 @@ export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
     source,
     deck: dealt.deck,
     discard: [],
-    jokerHolderSeat: dealt.jokerHolderSeat === -1 ? null : dealt.jokerHolderSeat,
+    jokerHolderSeat: initialJokerHolderSeat,
+    jokerCustody: initialJokerCustody,
     drawn: null,
     pending: null,
     claim: null,
@@ -856,7 +1044,19 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
     }
 
     if (action.type === 'FORFEIT') {
-      forfeit(draft, seatIndex, recorder, at);
+      if (draft.phase.startsWith('SHOWDOWN')) {
+        forfeitShowdown(draft, seatIndex, recorder, at);
+      } else {
+        forfeit(draft, seatIndex, recorder, at);
+      }
+      return commit(state, draft, recorder);
+    }
+
+    if (action.type === 'SUBMIT_SHOWDOWN_CHOICE') {
+      if (!draft.phase.startsWith('SHOWDOWN')) {
+        return { ok: false, error: { code: 'WRONG_PHASE', message: 'A showdown choice can only be submitted during the Final Showdown' } };
+      }
+      submitShowdownChoice(draft, seatIndex, action.cardId, recorder);
       return commit(state, draft, recorder);
     }
 
@@ -891,6 +1091,12 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
         influenceAfter: challenger.resources.influence,
       });
       return commit(state, draft, recorder);
+    }
+
+    if (draft.phase.startsWith('SHOWDOWN')) {
+      // During the Final Showdown only secret submissions and forfeits are legal;
+      // every other action (including normal turn actions) is out of phase.
+      return { ok: false, error: { code: 'WRONG_PHASE', message: 'Only a showdown submission or a forfeit may be resolved during the Final Showdown' } };
     }
 
     if (draft.activeSeat !== seatIndex) {

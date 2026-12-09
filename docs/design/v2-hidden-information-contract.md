@@ -1,17 +1,55 @@
 # Joker's Table v2 — Hidden-Information Contract
 
-**Status:** PROPOSED design contract with four OWNER-APPROVED rulings (recorded 2026-12-08).
-**Branch:** `redesign/gameplay-v2` · **Checkpoint:** `1796588` (Complete v2 redaction layer)
-**Batch:** 2A — Hidden-information contract closure (design-only).
+**Status:** FROZEN for the D-4 Joker custody-disclosure contract (owner-approved 2026-12-08; disclosure
+scope clarified and frozen 2026-12-09). All other lines remain PROPOSED / UNRESOLVED / CONTRADICTORY as
+marked.
+**Branch:** `redesign/gameplay-v2` · **Batch:** 2A contract (historical) · **Frozen by:** Batch 2G
+**Canonical custody reference:** §0 of this file.
 
 > **Owner rulings recorded 2026-12-08 (APPROVED):**
 > 1. **D-4** — Joker holder identity is PRIVATE; only the holder may identify themselves.
 > 2. **D-4** — Joker transfers are publicly announced but both identities stay hidden.
-> 3. **D-4** — Full chronological Joker custody history is revealed after genuine game over.
+> 3. **D-4** — Full chronological Joker custody history is revealed after genuine game over. *(Clarified 2026-12-09: “genuine game over” means normal completion — `LAST_WITH_JOKER`, `DRAW`, or a normal `SHOWDOWN` victory. `ABANDONED` never discloses the custody history to any viewer. **FROZEN 2026-12-09 — see §0.**)*
 > 4. **D-2** — A claim's named card is hidden while active and becomes public at judgment.
 > All other lines in this document remain PROPOSED/UNRESOLVED/CONTRADICTORY as marked.
 **Authority:** No decision in this file is approved by the author. Every recommendation requires the
 owner's explicit sign-off. Existing `v2redact.ts` behaviour is **not** treated as approval.
+
+---
+
+## 0. Canonical frozen contract — Joker custody disclosure (D-4)
+
+**Status: FROZEN / OWNER-APPROVED.** Owner ruling 2026-12-08; disclosure scope clarified and frozen
+2026-12-09. This section is the single canonical statement of the Joker custody-disclosure contract;
+other design documents cross-reference it rather than restating it. The historical recommendations in
+§4–§10 remain as provenance and do not override this section.
+
+| Game phase / terminal reason | Custody history |
+|---|---|
+| Active gameplay (all non-terminal phases) | **Hidden** |
+| `SHOWDOWN_SETUP` | **Hidden** |
+| `SHOWDOWN_REVEAL` | **Hidden** |
+| Normal completion — `LAST_WITH_JOKER` | **Full chronological history disclosed** |
+| Normal completion — `DRAW` | **Full chronological history disclosed** |
+| Normal completion — `SHOWDOWN` | **Full chronological history disclosed** |
+| `ABANDONED` | **Hidden** |
+| Unknown / unsupported terminal reason | **Hidden (fail closed)** |
+
+Additional frozen rules:
+
+1. Joker holder identity remains private during gameplay; only the holder may identify themselves.
+2. Transfers are publicly announced without identifying either participant; no `fromSeat`, `toSeat`,
+   or `previousHolderSeat` leaks through transfer events.
+3. Internal custody history remains intact and append-only regardless of disclosure.
+4. Complete custody history is revealed only following normal game completion. The terminal phase
+   (`GAME_OVER`) alone is **not** authorization; the authoritative `endReason` must be one of the three
+   normal-completion reasons. Unknown or missing reasons fail closed.
+5. Other legitimate `GAME_OVER` disclosures (seed, hands, winner, final holder) are unaffected.
+
+Implementation reference: `packages/engine/src/v2/v2types.ts` (`V2_NORMAL_END_REASONS`,
+`isV2NormalEndReason`), `v2engine.ts` (`gameOverPayload`), `v2redact.ts` (`redactV2State`,
+`redactV2Events`). Regression coverage: `packages/engine/test/v2-redaction.test.ts` and
+`v2-foundation.test.ts`.
 
 ---
 
@@ -144,7 +182,7 @@ Recommended:
 | All hands | Hidden | Revealed publicly |
 | Joker final holder | Hidden except holder | Revealed publicly |
 | Winner / end reason | n/a | Public |
-| Custody history | Event-by-event as approved | Revealed in full: chronological sequence with all identities (OWNER-APPROVED) |
+| Custody history | Event-by-event as approved | Revealed in full: chronological sequence with all identities, **normal completion only** (`LAST_WITH_JOKER`/`DRAW`/`SHOWDOWN`); withheld for `ABANDONED` (OWNER-APPROVED; clarified 2026-12-09; **FROZEN — canonical §0**) |
 | Resources | Private | Private (recommended) |
 | Secret showdown choices | Own only | Revealed publicly (already public at `SHOWDOWN_REVEAL`) |
 | Claim history | Public per C1–C7 | Public |
@@ -152,7 +190,14 @@ Recommended:
 Status: seed and hand reveal are PROPOSED here but strongly design-specified (`spec-v22.md` §2.1;
 `v2.1-ruleset.md` §K "seed revealed at game over"; `ui-ux.md` §6 "all hands fan face-up"). The full
 chronological custody history is **OWNER-APPROVED** (2026-12-08) and must be revealed only after
-genuine termination.
+genuine termination. **Clarified and FROZEN 2026-12-09:** genuine termination means normal completion
+(`LAST_WITH_JOKER`, `DRAW`, or a normal `SHOWDOWN` victory); an `ABANDONED` game never discloses the
+custody history. Canonical statement: §0.
+**Update 2026-12-09 (Batch 2I):** the Final Showdown secrecy timing (E1–E5) and negotiation visibility
+(D1–D5) were **OWNER-APPROVED** under the adopted contracts recorded in
+`v2-critical-decisions.md` §3 and §1 and consolidated in
+`v2-remaining-decision-register.md`. No further visibility ruling is required before those mechanics
+proceed to implementation.
 
 ---
 
@@ -182,7 +227,7 @@ contradicts it. All other lines are recommendations awaiting the owner.
 | **B2** | What can the Joker holder see? | `spec-v22.md` §2.8; `v2redact.ts` holder-only fields; owner ruling 1 | None | Own custody (their hand), and their **own** identity in `JOKER_DRAWN`/`JOKER_TRANSFERRED`; `previousHolderSeat` is never revealed to anyone | Holder must know they hold it to play around immunity/victory | **APPROVED** (D-4, 2026-12-08) |
 | **B3** | What can non-holders see? | `v2.1-ruleset.md` §K; owner ruling 1 | **Resolved by owner ruling 2026-12-08.** Historical: D-4 "public-transfer" vs private holder. | That a Joker transfer occurred; **not** the holder/receiver identity | Partial information preserves tension; identities leak strategy | **APPROVED** (D-4, 2026-12-08) |
 | **B4** | Do Joker transfer events expose identities? | `v2redact.ts` `JOKER_DRAWN`/`JOKER_TRANSFERRED`; `v2engine.ts` emits; owner ruling 2 | **Resolved by owner ruling 2026-12-08.** Current code hides `toSeat` but exposes `fromSeat`; that leak must be corrected. | Transfer is publicly announced, but `fromSeat`, `toSeat`, `previousHolderSeat`, and equivalents are hidden from other players. The receiver may receive their own identity privately. The previous holder is never exposed. | Exposing `fromSeat` identifies the prior holder and can chain-reconstruct custody | **APPROVED** (D-4, 2026-12-08) |
-| **B5** | Does game over reveal Joker custody history? | `GAME_OVER` payload; owner ruling 3 | **Resolved by owner ruling 2026-12-08.** Historical: no wording for history. | Reveal the **complete chronological custody history** with all involved identities after genuine game termination only; never earlier. | Full history supports audit/replay; premature reveal collapses the hidden-info game | **APPROVED** (D-4, 2026-12-08) |
+| **B5** | Does game over reveal Joker custody history? | `GAME_OVER` payload; owner ruling 3 | **Resolved by owner ruling 2026-12-08; disclosure scope clarified and frozen 2026-12-09.** Historical: no wording for history. | Reveal the **complete chronological custody history** with all involved identities only after a **normally completed** game (`LAST_WITH_JOKER`, `DRAW`, or a normal `SHOWDOWN` victory); never after `ABANDONED`; never earlier. Canonical: §0. | Full history supports audit/replay; premature or abandonment disclosure collapses the hidden-info game | **APPROVED & FROZEN** (D-4, 2026-12-08; clarified/frozen 2026-12-09) |
 
 ### C. Claims (D-2)
 
@@ -200,11 +245,11 @@ contradicts it. All other lines are recommendations awaiting the owner.
 
 | ID | Exact question | References | Contradiction | Recommended default | Gameplay / security consequence | Status |
 |---|---|---|---|---|---|---|
-| **D1** | Are proposals visible table-wide or participants-only? | `phase0-design-lock.md` D-1; `spec-v22.md` §2.6; `v2.1-ruleset.md` §K ("participant-scoped"); N-7 | N-7 explicitly BLOCKED; v2.1 says participant-scoped | Participants only until resolution; no `AWAITING_NEGOTIATION` broadcast of offers | Public offers reveal hand intent and enable table-wide collusion counterplay; private protects negotiation | **CONTRADICTORY** (N-7 / D-1) |
-| **D2** | Do rejected/expired proposals become public? | `v2.1-ruleset.md` §K; N-7 | No wording | No; they remain participant-private forever | Revealing failures leaks intent and discourages negotiation | **PROPOSED** |
-| **D3** | Do successful exchanges become public? | `spec-v22.md` §2.6; N-7; `EXCHANGE` event | No wording | Yes for occurrence + participants; card identities per D4 | Public occurrence preserves accountability and card-conservation audit | **PROPOSED** |
-| **D4** | Are exchanged card identities public? | `spec-v22.md` §2.6; N-7 | No wording | No by default; only participants know the cards; reveal at game over if exported | Public card identities would leak hand composition and undermine future bluffs | **UNRESOLVED** |
-| **D5** | What can spectators observe? | spectator policy §5; N-7 | No wording | Occurrence of accepted exchanges only if D3 is public; never proposal details or card identities | Spectral negotiation visibility invites information farming | **PROPOSED** |
+| **D1** | Are proposals visible table-wide or participants-only? | `phase0-design-lock.md` D-1; `spec-v22.md` §2.6; `v2.1-ruleset.md` §K ("participant-scoped"); N-7 | N-7 explicitly BLOCKED; v2.1 says participant-scoped | Participants only until resolution; no `AWAITING_NEGOTIATION` broadcast of offers | Public offers reveal hand intent and enable table-wide collusion counterplay; private protects negotiation | **RESOLVED 2026-12-09** — **APPROVED** (Batch 2I: participant-only until accepted; accepted `EXCHANGE` public for occurrence + participants; declined/expired private; exchanged card identities private) |
+| **D2** | Do rejected/expired proposals become public? | `v2.1-ruleset.md` §K; N-7 | No wording | No; they remain participant-private forever | Revealing failures leaks intent and discourages negotiation | **APPROVED 2026-12-09** (Batch 2I: declined/expired proposals stay participant-private) |
+| **D3** | Do successful exchanges become public? | `spec-v22.md` §2.6; N-7; `EXCHANGE` event | No wording | Yes for occurrence + participants; card identities per D4 | Public occurrence preserves accountability and card-conservation audit | **APPROVED 2026-12-09** (Batch 2I) |
+| **D4** | Are exchanged card identities public? | `spec-v22.md` §2.6; N-7 | No wording | No by default; only participants know the cards; reveal at game over if exported | Public card identities would leak hand composition and undermine future bluffs | **APPROVED 2026-12-09** (Batch 2I: exchanged card identities private) |
+| **D5** | What can spectators observe? | spectator policy §5; N-7 | No wording | Never proposal details or card identities; accepted-exchange occurrence per D3 | Spectral negotiation visibility invites information farming | **PROPOSED** (spectator policy) |
 
 > Current `v2redact.ts` returns `{}` for `NEGOTIATION_PROPOSED` and `EXCHANGE` — correct fail-closed
 > behaviour until N-7 is closed.
@@ -213,11 +258,11 @@ contradicts it. All other lines are recommendations awaiting the owner.
 
 | ID | Exact question | References | Contradiction | Recommended default | Gameplay / security consequence | Status |
 |---|---|---|---|---|---|---|
-| **E1** | Do showdown choices remain secret before reveal? | `spec-v22.md` §2.1 ("server-held hidden state, redacted per viewer"); D-6 | D-6 pending final wording, but visibility wording is explicit | Yes; `secretChoices` withheld from everyone except the owner until the reveal phase | Leaking choices lets the second contender counter-pick | **APPROVED** (visibility wording; D-6 mechanics still pending) |
+| **E1** | Do showdown choices remain secret before reveal? | `spec-v22.md` §2.1 ("server-held hidden state, redacted per viewer"); D-6 | D-6 pending final wording, now resolved 2026-12-09 | Yes; `secretChoices` withheld from everyone except the owner until the reveal phase | Leaking choices lets the second contender counter-pick | **APPROVED** (visibility wording; D-6 mechanics **OWNER-APPROVED 2026-12-09** via Batch 2I) |
 | **E2** | Is a player's own choice visible to them? | `v2redact.ts`; `v2-redaction.test.ts` | None | Yes, owner sees only their own choice before reveal | Players must confirm their selection | **APPROVED** |
 | **E3** | When do all choices become public? | `spec-v22.md` §2.1 ("simultaneous reveal; public") | D-6 pending | At `SHOWDOWN_REVEAL`, simultaneously, to everyone including spectators | Early reveal breaks simultaneity; late reveal stalls resolution | **APPROVED** (phase rule) |
-| **E4** | Do eliminated players or spectators see choices? | `spec-v22.md` §2.1; spectator policy §5 | None explicit | Nothing before reveal; everything at/after `SHOWDOWN_REVEAL` | Consistent with public reveal; no leak during setup | **PROPOSED** (spectator timing) |
-| **E5** | What happens to revealed information after resolution? | `SHOWDOWN_RESOLVED`; game-over policy §6 | No wording; event currently `{}` | Keep revealed choices public in the terminal record; do not re-hide | Supports audit/replay; re-hiding creates inconsistent history | **PROPOSED** |
+| **E4** | Do eliminated players or spectators see choices? | `spec-v22.md` §2.1; spectator policy §5 | None explicit | Nothing before reveal; everything at/after `SHOWDOWN_REVEAL` | Consistent with public reveal; no leak during setup | **APPROVED 2026-12-09** (Batch 2I: E4 adopted — nothing before reveal; full simultaneous public reveal) |
+| **E5** | What happens to revealed information after resolution? | `SHOWDOWN_RESOLVED`; game-over policy §6 | No wording; event currently `{}` | Keep revealed choices public in the terminal record; do not re-hide | Supports audit/replay; re-hiding creates inconsistent history | **APPROVED 2026-12-09** (Batch 2I: E5 adopted — revealed selections remain public in terminal record) |
 
 > Tie/rematch mechanics (S-1, S-2, S-4, S-5) are deliberately **not** decided here.
 
@@ -258,6 +303,9 @@ contradicts it. All other lines are recommendations awaiting the owner.
   leak is now an implementation gap to fix, not an open design question.
 - **X-3 — N-7 negotiation visibility.** v2.1 §K says participant-scoped; `spec-v22.md` §2.6 only says
   "public/private information boundaries"; N-7 is BLOCKED. Intent points private, but not approved.
+  **RESOLVED 2026-12-09 (Batch 2I):** owner approved the negotiation contract including N-7 (participant-only
+  until accepted; accepted `EXCHANGE` public for occurrence + participants; declined/expired private;
+  exchanged card identities private).
 - **X-4 — D-10 event payload privacy.** v2.1 §K says events public; D-10 catalogue pending; current
   `EVENT_APPLIED` returns `{}`. "Public" is a principle, not a field-level allowlist.
 
@@ -265,7 +313,8 @@ contradicts it. All other lines are recommendations awaiting the owner.
 
 - Post-game resource disclosure (A6).
 - Claim history retention (C7); the named card's lifecycle is now approved (C4).
-- Negotiation exchanged-card identity (D4) and spectator visibility (D5).
+- Spectator negotiation visibility (D5) — proposal details remain private; accepted-exchange occurrence
+  visibility approved 2026-12-09 (Batch 2I).
 - Whether private-only event payloads are ever permitted (F4).
 - Spectator policy as a whole has no explicit committed wording (section 5).
 
@@ -287,7 +336,7 @@ contradicts it. All other lines are recommendations awaiting the owner.
 | **D-2** named-card lifecycle (**OWNER-APPROVED**) | `CLAIM_MADE`: `cardId: null` while active. `CLAIM_JUDGED`: populate the named `cardId` at judgment; keep `drawnCard` hidden unless separately approved. Do not expose the card in unrelated events. | `V2RedactedClaim.cardId` and the `CLAIM_JUDGED` allowlist become `CardId \| null` (currently literal `null`). | Update claim tests; add "hidden while active, public in `CLAIM_JUDGED`" and spectator tests. |
 | **D-4** holder private (**OWNER-APPROVED**) | Keep the holder-only gate on `jokerHolderSeat`; other players and spectators receive `null` during play. | None. | Rewrite/extend Joker visibility tests for active players and spectators. |
 | **D-4** transfer anonymity (**OWNER-APPROVED**) | **Fix `JOKER_TRANSFERRED`:** withhold `fromSeat` and `toSeat` from non-receivers; never expose `previousHolderSeat`. `JOKER_DRAWN` keeps the holder-only gate on `seat` and withholds `previousHolderSeat` from everyone. | None. | Add non-holder transfer tests asserting `fromSeat === null` and `toSeat === null`; receiver sees own identity; `previousHolderSeat` never present. |
-| **D-4** post-game custody history (**OWNER-APPROVED**) | Expose a full chronological custody log only at `GAME_OVER`; add it to the terminal payload/state and redaction allowlist. | New redacted field / `GAME_OVER` payload field. | Add tests that history is absent during play and complete with all identities after game over. |
+| **D-4** post-game custody history (**OWNER-APPROVED & FROZEN**; scope clarified 2026-12-09; canonical §0) | Expose a full chronological custody log only at a **normally completed** `GAME_OVER` (`LAST_WITH_JOKER`/`DRAW`/`SHOWDOWN`); `ABANDONED` and unknown reasons withhold it. Add it to the terminal payload/state and redaction allowlist. | New redacted field / `GAME_OVER` payload field. | Add tests that history is absent during play and complete with all identities after normal completion; add ABANDONED and unknown-reason fail-closed tests. |
 | **N-7** participant/private | Add allowlists for `NEGOTIATION_PROPOSED` / `EXCHANGE` keyed to participants | None | Add participant/spectator negotiation tests |
 | **D-6/S-3** simultaneous reveal | Keep phase-based reveal; add `SHOWDOWN_RESOLVED` allowlist | None | Add reveal-phase spectator test |
 | **D-10** catalogue | Add `EVENT_APPLIED` allowlist | None | Add event redaction tests |
@@ -317,7 +366,7 @@ Mark each. Until marked **APPROVED**, the line stays fail-closed.
 - [x] B2 holder sees own custody — **APPROVED 2026-12-08**
 - [x] B3 non-holders see event occurrence without holder identity — **APPROVED 2026-12-08**
 - [x] B4 hide both `fromSeat` and `toSeat` from non-participants (fix X-2) — **APPROVED 2026-12-08**
-- [x] B5 game-over custody history: final holder only / full history — **APPROVED 2026-12-08: full chronological history**
+- [x] B5 game-over custody history: final holder only / full history — **APPROVED 2026-12-08: full chronological history**; **clarified and FROZEN 2026-12-09: normal completion only, `ABANDONED` hidden; canonical §0**
 
 ### Claims (D-2)
 - [ ] C1 claim existence public
@@ -358,4 +407,6 @@ Mark each. Until marked **APPROVED**, the line stays fail-closed.
 ---
 
 **No engine source, tests, configuration, server or frontend was modified. No mechanic implemented.
-This document is PROPOSED and requires owner approval before it may be treated as canonical.**
+The D-4 custody-disclosure contract in §0 is FROZEN / OWNER-APPROVED (owner ruling 2026-12-08;
+disclosure scope clarified and frozen 2026-12-09). Every other section remains PROPOSED and requires
+owner approval before it may be treated as canonical.**

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createV2Game } from '../src/v2/v2engine.js';
 import { redactV2Events, redactV2State } from '../src/v2/v2redact.js';
 import { ALL_CARDS } from '../src/index.js';
-import type { V2CreateGameInput, V2GameEvent, V2GameState } from '../src/v2/v2types.js';
+import type { V2CreateGameInput, V2EndReason, V2GameEvent, V2GameState } from '../src/v2/v2types.js';
 
 type DeepMutable<T> = T extends readonly (infer U)[]
   ? DeepMutable<U>[]
@@ -66,6 +66,37 @@ function event(
   return { seq: 1, type, visibility, seat, payload };
 }
 
+const CUSTODY_FIXTURE = [
+  { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL' as const, turnNumber: 1, at: 1_000 },
+  { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT' as const, turnNumber: 2, at: 1_500 },
+];
+
+/**
+ * Builds a terminal state. `reason` is intentionally typed loosely so the
+ * fail-closed tests can supply an unsupported reason.
+ */
+function terminalState(
+  reason: V2EndReason | null,
+  status: V2GameState['status'],
+  options: { eliminatedSeat?: number } = {},
+): V2GameState {
+  const draft = mutable(startV2());
+  draft.jokerCustody = CUSTODY_FIXTURE.map((entry) => ({ ...entry }));
+  draft.phase = 'GAME_OVER';
+  draft.status = status;
+  draft.endReason = reason;
+  draft.winnerSeat = reason === 'DRAW' || reason === 'ABANDONED' || reason === null ? null : 1;
+  if (options.eliminatedSeat !== undefined) {
+    const seat = draft.seats[options.eliminatedSeat];
+    if (!seat) throw new Error(`No seat ${options.eliminatedSeat}`);
+    seat.status = 'ELIMINATED';
+    seat.hand = [];
+    seat.eliminatedAt = 1;
+    seat.eliminationReason = 'ZERO_CARDS';
+  }
+  return draft as unknown as V2GameState;
+}
+
 const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
   GAME_STARTED: ['config', 'dealerSeat', 'firstSeat', 'seedCommit'],
   REMATCH_STARTED: ['config', 'dealerSeat', 'firstSeat', 'seedCommit'],
@@ -78,7 +109,7 @@ const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
   MATCH_DISCARDED: ['seat', 'drawnCard', 'chosenCard', 'pairId'],
   CARD_DISCARDED: ['seat', 'cardId', 'reason'],
   TURN_ENDED: ['seat', 'nextSeat'],
-  GAME_OVER: ['winnerSeat', 'reason', 'hands', 'jokerHolderSeat', 'seed'],
+  GAME_OVER: ['winnerSeat', 'reason', 'hands', 'jokerHolderSeat', 'jokerCustody', 'seed'],
   FORFEIT: ['seat', 'reason'],
   ABILITY_USED: ['seat', 'ability', 'cardId'],
   CLAIM_MADE: ['claimId', 'seat', 'type', 'cardId'],
@@ -99,7 +130,7 @@ const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
   EXCHANGE: [],
   EVENT_APPLIED: [],
   SHOWDOWN_STARTED: ['contenders', 'turnNumber', 'jokerHolderSeat'],
-  SHOWDOWN_RESOLVED: [],
+  SHOWDOWN_RESOLVED: ['winnerSeat', 'contenders', 'choices', 'reason'],
 };
 
 const PROBE_PAYLOAD: Record<string, unknown> = {
@@ -143,6 +174,7 @@ const PROBE_PAYLOAD: Record<string, unknown> = {
   claimantInfluence: { before: 3, after: 2 },
   contenders: [0, 1],
   jokerHolderSeat: 0,
+  jokerCustody: [{ seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 12 }],
   seed: 'seed',
 };
 
@@ -211,6 +243,85 @@ describe('v2 state redaction', () => {
     draft.winnerSeat = 2;
     draft.endReason = 'LAST_WITH_JOKER';
     expect(redactV2State(state, 1).jokerHolderSeat).toBe(2);
+  });
+
+  it('withholds the complete Joker custody history from every viewer during active play', () => {
+    const draft = mutable(startV2());
+    draft.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+      { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT', turnNumber: 2, at: 1_500 },
+    ];
+    const state = draft as unknown as V2GameState;
+
+    for (const viewer of [0, 1, 2, 3, null]) {
+      expect(redactV2State(state, viewer).jokerCustody).toBeNull();
+    }
+
+    const json = JSON.stringify(redactV2State(state, 0));
+    expect(json).not.toContain('"DEAL"');
+    expect(json).not.toContain('"FORFEIT"');
+  });
+
+  it('keeps the custody history hidden through showdown phases and reveals it at GAME_OVER', () => {
+    const draft = mutable(startV2());
+    draft.jokerCustody = [
+      { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+      { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT', turnNumber: 2, at: 1_500 },
+    ];
+    draft.showdown = { contenders: [0, 1], secretChoices: {} };
+
+    for (const phase of ['SHOWDOWN_SETUP', 'SHOWDOWN_REVEAL'] as const) {
+      draft.phase = phase;
+      const state = draft as unknown as V2GameState;
+      expect(redactV2State(state, 0).jokerCustody).toBeNull();
+      expect(redactV2State(state, null).jokerCustody).toBeNull();
+    }
+
+    draft.phase = 'GAME_OVER';
+    draft.status = 'FINISHED';
+    draft.winnerSeat = 1;
+    draft.endReason = 'SHOWDOWN';
+    const over = draft as unknown as V2GameState;
+    const expected = draft.jokerCustody;
+
+    for (const viewer of [0, 1, 2, 3, null]) {
+      expect(redactV2State(over, viewer).jokerCustody).toEqual(expected);
+    }
+    expect(redactV2State(over, 0).jokerCustody).not.toBe(over.jokerCustody);
+  });
+
+  it('reveals custody history for every normal completion reason', () => {
+    for (const reason of ['LAST_WITH_JOKER', 'DRAW', 'SHOWDOWN'] as const) {
+      const state = terminalState(reason, 'FINISHED');
+      for (const viewer of [0, 1, 2, 3, null]) {
+        expect(redactV2State(state, viewer).jokerCustody, `${reason} viewer ${viewer}`).toEqual(
+          state.jokerCustody,
+        );
+      }
+    }
+  });
+
+  it('hides custody history for an ABANDONED game from active, eliminated, and spectator viewers', () => {
+    const state = terminalState('ABANDONED', 'ABANDONED', { eliminatedSeat: 3 });
+    for (const viewer of [0, 1, 2, 3, null]) {
+      const redacted = redactV2State(state, viewer);
+      expect(redacted.jokerCustody, `viewer ${viewer}`).toBeNull();
+      // Other terminal disclosures must remain intact.
+      expect(redacted.seed).toBe(state.seed);
+      expect(redacted.revealedHands).not.toBeNull();
+      expect(redacted.endReason).toBe('ABANDONED');
+      expect(redacted.winnerSeat).toBeNull();
+    }
+  });
+
+  it('fails closed for unknown or missing terminal reasons', () => {
+    const unknown = terminalState('FUTURE_REASON' as V2EndReason, 'FINISHED');
+    const missing = terminalState(null, 'FINISHED');
+    for (const state of [unknown, missing]) {
+      for (const viewer of [0, 1, null]) {
+        expect(redactV2State(state, viewer).jokerCustody).toBeNull();
+      }
+    }
   });
 
   it('reveals the seed and every hand only after game over', () => {
@@ -327,6 +438,33 @@ describe('v2 state redaction', () => {
     });
   });
 
+  it('keeps revealed showdown choices available in the terminal game record', () => {
+    const draft = mutable(startV2());
+    draft.phase = 'GAME_OVER';
+    draft.status = 'FINISHED';
+    draft.winnerSeat = 0;
+    draft.endReason = 'SHOWDOWN';
+    draft.showdown = { contenders: [0, 1], secretChoices: { 0: cardAt(0), 1: cardAt(1) } };
+    const over = draft as unknown as V2GameState;
+
+    expect(redactV2State(over, 0).showdown).toEqual({
+      contenders: [0, 1],
+      secretChoices: { 0: cardAt(0), 1: cardAt(1) },
+    });
+    expect(redactV2State(over, 1).showdown).toEqual({
+      contenders: [0, 1],
+      secretChoices: { 0: cardAt(0), 1: cardAt(1) },
+    });
+    expect(redactV2State(over, 2).showdown).toEqual({
+      contenders: [0, 1],
+      secretChoices: { 0: cardAt(0), 1: cardAt(1) },
+    });
+    expect(redactV2State(over, null).showdown).toEqual({
+      contenders: [0, 1],
+      secretChoices: { 0: cardAt(0), 1: cardAt(1) },
+    });
+  });
+
   it('exposes public counters and copies the discard without aliasing', () => {
     const state = startV2();
     const redacted = redactV2State(state, 0);
@@ -389,12 +527,56 @@ describe('v2 event redaction', () => {
     }
   });
 
+  it('never forwards the custody log outside GAME_OVER', () => {
+    const custody = [{ seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 12 }];
+    for (const type of Object.keys(EVENT_ALLOWLIST) as V2GameEvent['type'][]) {
+      if (type === 'GAME_OVER') continue;
+      const [redacted] = redactV2Events([event(type, 'PUBLIC', null, { jokerCustody: custody })], 0);
+      expect(redacted?.payload ?? {}, `custody leaked through ${type}`).not.toHaveProperty('jokerCustody');
+    }
+  });
+
+  it('reveals custody through normal GAME_OVER events', () => {
+    const custody = CUSTODY_FIXTURE.map((entry) => ({ ...entry }));
+    for (const reason of ['LAST_WITH_JOKER', 'DRAW', 'SHOWDOWN'] as const) {
+      const over = event('GAME_OVER', 'PUBLIC', null, { reason, jokerCustody: custody, seed: 'seed' });
+      expect(redactV2Events([over], 0)[0]?.payload.jokerCustody, reason).toEqual(custody);
+    }
+  });
+
+  it('withholds custody from ABANDONED GAME_OVER events for every viewer', () => {
+    const custody = CUSTODY_FIXTURE.map((entry) => ({ ...entry }));
+    const over = event('GAME_OVER', 'PUBLIC', null, {
+      winnerSeat: null,
+      reason: 'ABANDONED',
+      hands: [],
+      jokerHolderSeat: null,
+      jokerCustody: custody,
+      seed: 'seed',
+    });
+    for (const viewer of [0, 1, 2, 3, null]) {
+      const payload = redactV2Events([over], viewer)[0]?.payload;
+      expect(payload?.jokerCustody, `viewer ${viewer}`).toBeNull();
+      expect(payload?.seed).toBe('seed');
+      expect(payload?.reason).toBe('ABANDONED');
+      expect(JSON.stringify(payload)).not.toContain('DEAL');
+    }
+  });
+
+  it('fails closed for unknown GAME_OVER event reasons', () => {
+    const over = event('GAME_OVER', 'PUBLIC', null, {
+      reason: 'FUTURE_REASON',
+      jokerCustody: CUSTODY_FIXTURE,
+      seed: 'seed',
+    });
+    expect(redactV2Events([over], 0)[0]?.payload.jokerCustody).toBeNull();
+  });
+
   it('fails closed for unimplemented and unknown event types', () => {
     const failClosed = [
       'NEGOTIATION_PROPOSED',
       'EXCHANGE',
       'EVENT_APPLIED',
-      'SHOWDOWN_RESOLVED',
     ] as const;
     for (const type of failClosed) {
       const [redacted] = redactV2Events(
@@ -533,6 +715,25 @@ describe('v2 event redaction', () => {
     });
   });
 
+  it('keeps revealed showdown selections public in the terminal record (E5)', () => {
+    const resolved = event('SHOWDOWN_RESOLVED', 'PUBLIC', null, {
+      winnerSeat: 0,
+      contenders: [0, 1],
+      choices: { 0: cardAt(0), 1: cardAt(1) },
+      reason: 'FORFEIT',
+      secret: 'LEAK',
+      hand: [cardAt(2)],
+    });
+    for (const viewer of [0, 1, 2, null]) {
+      expect(redactV2Events([resolved], viewer)[0]?.payload).toEqual({
+        winnerSeat: 0,
+        contenders: [0, 1],
+        choices: { 0: cardAt(0), 1: cardAt(1) },
+        reason: 'FORFEIT',
+      });
+    }
+  });
+
   it('keeps public discard and elimination data', () => {
     const eliminated = event('PLAYER_ELIMINATED', 'PUBLIC', null, {
       seat: 1,
@@ -582,6 +783,10 @@ describe('v2 event redaction', () => {
         { seat: 1, status: 'ELIMINATED', hand: [] },
       ],
       jokerHolderSeat: 0,
+      jokerCustody: [
+        { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+        { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT', turnNumber: 2, at: 2_000 },
+      ],
       seed: 'seed',
       secret: 'LEAK',
     });
@@ -593,6 +798,10 @@ describe('v2 event redaction', () => {
         { seat: 1, status: 'ELIMINATED', hand: [] },
       ],
       jokerHolderSeat: 0,
+      jokerCustody: [
+        { seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 1_000 },
+        { seq: 2, fromSeat: 0, toSeat: 1, reason: 'FORFEIT', turnNumber: 2, at: 2_000 },
+      ],
       seed: 'seed',
     });
   });

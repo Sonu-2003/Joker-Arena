@@ -82,6 +82,25 @@ export function assertV2Invariants(state: V2GameState): void {
     fail(`jokerHolderSeat ${state.jokerHolderSeat} does not match custody ${expectedHolder}`);
   }
 
+  let custodySeat: number | null = null;
+  for (let index = 0; index < state.jokerCustody.length; index += 1) {
+    const entry = state.jokerCustody[index];
+    if (!entry) fail('Missing Joker custody entry');
+    if (entry.seq !== index + 1) fail('Joker custody history is not sequential');
+    if (entry.fromSeat !== custodySeat) fail('Joker custody history is not continuous');
+    if (entry.fromSeat === entry.toSeat) fail('Joker custody history contains a no-op transition');
+    if (entry.turnNumber < 1) fail('Joker custody history has an invalid turn number');
+    for (const seatIndex of [entry.fromSeat, entry.toSeat]) {
+      if (seatIndex === null) continue;
+      const seat = state.seats[seatIndex];
+      if (!seat || seat.status === 'EMPTY') fail('Joker custody history names an invalid seat');
+    }
+    custodySeat = entry.toSeat;
+  }
+  if (custodySeat !== state.jokerHolderSeat) {
+    fail(`Joker custody history ends at ${custodySeat}, not the current holder ${state.jokerHolderSeat}`);
+  }
+
   if (state.phase === 'AWAITING_DRAW') {
     if (state.deck.length === 0) fail('AWAITING_DRAW with an empty deck');
     if (state.source !== 'DECK') fail('AWAITING_DRAW must use the deck');
@@ -162,6 +181,30 @@ export function assertV2Invariants(state: V2GameState): void {
     }
   }
 
+  if (state.phase.startsWith('SHOWDOWN')) {
+    if (!state.showdown) fail('A Final Showdown phase requires showdown state');
+    const contenders = state.showdown.contenders;
+    if (contenders.length !== 2) fail('A Final Showdown requires exactly two contenders');
+    const contenderSet = new Set(contenders);
+    for (const seatIndex of contenders) {
+      const seat = state.seats[seatIndex];
+      if (!seat || seat.status !== 'ACTIVE') fail('A Final Showdown contender must be active');
+    }
+    if (state.jokerHolderSeat !== null && !contenderSet.has(state.jokerHolderSeat)) {
+      fail('The Joker holder must be a Final Showdown contender');
+    }
+    for (const [seatKey, cardId] of Object.entries(state.showdown.secretChoices)) {
+      const seatIndex = Number(seatKey);
+      const seat = state.seats[seatIndex];
+      if (!seat) fail('A Final Showdown secret choice names an invalid seat');
+      if (isJoker(cardId)) {
+        if (state.jokerHolderSeat !== seatIndex) fail('Only the Joker holder may select the Joker');
+      } else if (!seat.hand.includes(cardId)) {
+        fail('A Final Showdown secret choice is not in the contender hand');
+      }
+    }
+  }
+
   if (state.phase === 'GAME_OVER') {
     if (state.endReason === 'LAST_WITH_JOKER') {
       if (state.winnerSeat === null) fail('Winner is missing');
@@ -173,7 +216,12 @@ export function assertV2Invariants(state: V2GameState): void {
     if (state.endReason === 'SHOWDOWN') {
       if (state.winnerSeat === null) fail('A showdown must name a winner');
     }
-    if (state.endReason === 'DRAW' && active.length !== 0) fail('A draw must leave zero active seats');
+    // A zero-active draw is the normal case. A Final Showdown tie (owner-approved
+    // D-6/S-1) ends as `DRAW` while both contenders keep their cards (S-6), so the
+    // zero-active rule does not apply once a showdown has been recorded.
+    if (state.endReason === 'DRAW' && state.showdown === null && active.length !== 0) {
+      fail('A draw must leave zero active seats');
+    }
     if (state.endReason === 'ABANDONED' && state.winnerSeat !== null) fail('An abandoned table has no winner');
   } else if (state.winnerSeat !== null || state.endReason !== null) {
     fail('A live game cannot have a result');

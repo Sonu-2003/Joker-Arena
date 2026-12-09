@@ -5,6 +5,11 @@ package, or deployment file was modified, created, installed or deployed. No mec
 
 **Branch:** `redesign/gameplay-v2` · **Checkpoint:** `1796588` (Complete v2 redaction layer) · **HEAD at batch start:** `1796588fe7f4eeaade26186a3c68a33395c11c33`
 
+> **Batch 2G update (2026-12-09):** the Joker custody-history disclosure ruling below is now **FROZEN and
+> implemented** (Batch 2E/2F). Canonical statement: `v2-hidden-information-contract.md` §0. The
+> "implementation blocked" statuses in this Batch 2D report are historical; the affected rows are annotated
+> inline and the original wording is retained for provenance.
+
 **Scope:** inventory of every remaining unresolved / proposed / contradictory visibility decision, plus the
 minimum architectural changes required before approved privacy rules can be finished.
 
@@ -19,13 +24,17 @@ stays withheld from non-owners and spectators.
 |---|---|---|---|
 | 1 | **D-4** | Joker holder identity is **PRIVATE**; only the holder may identify themselves. | **OWNER-APPROVED** |
 | 2 | **D-4** | Joker transfers are publicly announced; `fromSeat` / `toSeat` / `previousHolderSeat` are never exposed; receiver may learn own identity privately. | **OWNER-APPROVED** |
-| 3 | **D-4** | Full chronological Joker custody history is revealed after genuine game over, with all identities; never prematurely. | **OWNER-APPROVED** — **implementation blocked** (see §5). |
+| 3 | **D-4** | Full chronological Joker custody history is revealed after genuine game over, with all identities; never prematurely. | **OWNER-APPROVED; FROZEN 2026-12-09; implemented** (normal completion only; `ABANDONED` hidden; canonical §0). Historical Batch 2D status: implementation blocked. |
 | 4 | **D-2** | Named claim card is **hidden while the claim is active**; becomes **public at claim judgment**; never leaked through unrelated events before judgment. | **OWNER-APPROVED** (lifecycle only; broader claim format still open). |
 
-Implementation status after Batch 2C: rulings 1–2 verified and aligned in `packages/engine/src/v2/v2redact.ts`
-(`JOKER_DRAWN` / `JOKER_TRANSFERRED` allowlists fixed; tests updated and passing). Ruling 3 blocked (no custody
-history stored). Ruling 4 implemented in redaction (`CLAIM_MADE` hidden except claimant; `CLAIM_JUDGED` reveals
-named card; state claim card withheld from all but claimant while active).
+Implementation status after Batch 2C (historical): rulings 1–2 verified and aligned in `packages/engine/src/v2/v2redact.ts`
+(`JOKER_DRAWN` / `JOKER_TRANSFERRED` allowlists fixed; tests updated and passing). Ruling 3 was blocked at that
+point (no custody history stored). Ruling 4 implemented in redaction (`CLAIM_MADE` hidden except claimant;
+`CLAIM_JUDGED` reveals named card; state claim card withheld from all but claimant while active).
+
+**Batch 2G update (2026-12-09):** ruling 3 is now **implemented** (Batch 2E/2F). The custody log is stored
+append-only in `V2GameState` and disclosed only on normal completion (`LAST_WITH_JOKER`/`DRAW`/`SHOWDOWN`);
+`ABANDONED` and unknown reasons withhold it. It is **FROZEN** (canonical `v2-hidden-information-contract.md` §0).
 
 ---
 
@@ -89,7 +98,7 @@ recommended default, alternatives and consequences, dependencies.
 2. **X-2 (D-4):** v2.1 holder-private vs D-4 "public-transfer" vs code hiding `toSeat` but exposing `fromSeat`. → **RESOLVED by owner ruling 2026-12-08** (B4: identities never exposed; transfer publicly announced). **Batch 2C fixed the redaction leak.**
 3. **X-3 (N-7/D-1):** v2.1 participant-scoped vs v2.2 “public/private boundaries”; N-7 BLOCKED. → **Still open** (D1 status **CONTRADICTORY**).
 4. **X-4 (D-10):** “events public” principle vs field-level allowlist; `EVENT_APPLIED` `{}`. → **Still open** (F4).
-5. **Stale implementation claims:** `v2-implementation-spec.md` §10.1/§10.2 still describe redaction as *absent* / “not yet aligned” and engine tests as 86/86 (13 files) — superseded by Batch 2C reality (redaction implemented; 106/106 passed). Recorded here for accuracy, not as a new decision.
+5. **Stale implementation claims:** `v2-implementation-spec.md` §10.1/§10.2 once described redaction as *absent* / “not yet aligned” and engine tests as 86/86 (13 files) — superseded by Batch 2C reality (redaction implemented; 106/106 passed) and now by Batch 2G (117/117 across 14 files; `v2-implementation-spec.md` §10 corrected). Recorded here for accuracy, not as a new decision.
 
 ---
 
@@ -111,11 +120,10 @@ None of the above may be treated as approved.
 
 ## 5. Architectural dependencies for approved privacy rules not yet implementable
 
-1. **Joker custody history (owner-approved R3, blocked):** required data does not exist in `V2GameState`,
-   `V2RedactedState`, or event types. Smallest required architectural change: add a custody-history field to
-   the v2 state (chronological `JOKER_TRANSFERRED`-equivalent log with involved seat identities) plus expose it
-   through the terminal `GAME_OVER` payload/redaction allowlist; withhold during play. Reported by Batch 2C;
-   **not started**.
+1. **Joker custody history (owner-approved R3 — now implemented & frozen 2026-12-09):** the required data
+   now exists in `V2GameState.jokerCustody` and is projected through `V2RedactedState.jokerCustody` and the
+   terminal `GAME_OVER` payload. Disclosure is gated on normal completion only; `ABANDONED` and unknown
+   reasons withhold it. Reported by Batch 2C; implemented in Batch 2E/2F; frozen by Batch 2G (canonical §0).
 
 2. **Broader claim format (open):** owner ruling covered only the named-card lifecycle; open/private/action-expressed
    declaration visibility remains undecided and must not be conflated with the approved lifecycle.
@@ -167,9 +175,9 @@ None of the above may be treated as approved.
 - [ ] G3 all hands revealed only at game over
 - [ ] G4 spectators receive full post-game disclosure
 
-### Custody history (approved, implementation blocked)
-- [ ] R3 complete chronological Joker custody history post-game — **OWNER-APPROVED**, **BLOCKED** on storage (see §5).
+### Custody history (approved & frozen 2026-12-09)
+- [x] R3 complete chronological Joker custody history post-game — **OWNER-APPROVED & FROZEN 2026-12-09; implemented** (normal completion only; `ABANDONED` hidden; canonical `v2-hidden-information-contract.md` §0)
 
 ---
 
-**No engine source, tests, server, frontend, package configuration, or dependencies were modified in Batch 2D. No mechanic was implemented. No commit, push, deploy, reset, or deletion was performed. This document is a decision-inventory report and requires owner disposition before any further design change.**
+**No engine source, tests, server, frontend, package configuration, or dependencies were modified in Batch 2D. No mechanic was implemented. No commit, push, deploy, reset, or deletion was performed. This document is a decision-inventory report and requires owner disposition before any further design change.** *(Batch 2G reconciliation 2026-12-09: the R3 custody-disclosure ruling was frozen; no source or mechanic changed in Batch 2G.)*

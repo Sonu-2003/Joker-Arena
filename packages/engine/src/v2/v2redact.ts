@@ -8,9 +8,12 @@
  * - D-2 claim format (owner-approved 2026-12-08): a claim's named card is hidden
  *   from everyone except the claimant while the claim is active, and becomes
  *   public in the CLAIM_JUDGED event at judgment.
- * - D-4 Joker custody (owner-approved 2026-12-08): the holder identity is shown
- *   only to the holder (and to everyone after game over, matching the legacy
- *   reveal); transfers are announced without any participant identities.
+ * - D-4 Joker custody (owner-approved 2026-12-08; disclosure clarified
+ *   2026-12-09): the holder identity is shown only to the holder (and to
+ *   everyone after game over, matching the legacy reveal); transfers are
+ *   announced without any participant identities; the full custody history is
+ *   disclosed only for normal completion (`LAST_WITH_JOKER`, `DRAW`,
+ *   `SHOWDOWN`) and never for `ABANDONED`.
  * - D-6 showdown: secret choices are shown only to their owner until the reveal
  *   phase.
  * - N-7 negotiation visibility: negotiation payloads are withheld entirely
@@ -33,11 +36,12 @@ import type {
   V2EventVisibility,
   V2GameEvent,
   V2GameState,
+  V2JokerCustodyEntry,
   V2Phase,
   V2Resources,
   V2SeatStatus,
 } from './v2types.js';
-import { V2_RULESET_ID } from './v2types.js';
+import { V2_RULESET_ID, isV2NormalEndReason } from './v2types.js';
 
 export interface V2RedactedSeat {
   readonly seatIndex: number;
@@ -116,6 +120,12 @@ export interface V2RedactedState {
   readonly discard: readonly V2DiscardEntry[];
   readonly seats: readonly V2RedactedSeat[];
   readonly jokerHolderSeat: number | null;
+  /**
+   * Complete custody log. D-4 clarification (owner-approved 2026-12-09): exposed
+   * only for a normally completed game (`LAST_WITH_JOKER`, `DRAW`, `SHOWDOWN`).
+   * `ABANDONED` and unknown terminal reasons always return null.
+   */
+  readonly jokerCustody: readonly V2JokerCustodyEntry[] | null;
   readonly deadlineAt: number | null;
   readonly version: number;
   readonly seedCommit: string;
@@ -200,6 +210,9 @@ export function redactV2State(state: V2GameState, viewerSeat: number | null): V2
   const viewer = resolveViewer(state, viewerSeat);
   const viewerIndex = viewer?.seatIndex ?? null;
   const isOver = state.phase === 'GAME_OVER';
+  // D-4 clarification (owner-approved 2026-12-09): terminal phase alone is not
+  // authorization. Custody history is disclosed only for normal completion.
+  const disclosesCustody = isOver && isV2NormalEndReason(state.endReason);
   const isViewerActive = viewer?.status === 'ACTIVE' && viewer.seatIndex === state.activeSeat;
 
   const seats: V2RedactedSeat[] = state.seats
@@ -233,6 +246,7 @@ export function redactV2State(state: V2GameState, viewerSeat: number | null): V2
       isOver || (viewerIndex !== null && viewerIndex === state.jokerHolderSeat)
         ? state.jokerHolderSeat
         : null,
+    jokerCustody: disclosesCustody ? state.jokerCustody.map((entry) => ({ ...entry })) : null,
     deadlineAt: state.deadlineAt,
     version: state.version,
     seedCommit: state.seedCommit,
@@ -281,6 +295,16 @@ function pickNumberArray(payload: Payload, key: string): number[] {
   return value.filter((item): item is number => typeof item === 'number' && Number.isFinite(item));
 }
 
+function redactedShowdownChoices(value: unknown): Record<number, string> {
+  if (!value || typeof value !== 'object') return {};
+  const choices: Record<number, string> = {};
+  for (const [seatKey, cardId] of Object.entries(value as Payload)) {
+    const seat = Number(seatKey);
+    if (Number.isInteger(seat) && typeof cardId === 'string') choices[seat] = cardId;
+  }
+  return choices;
+}
+
 function redactedConfig(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object') return {};
   const config = value as Payload;
@@ -301,6 +325,24 @@ function redactedRevealedHandPayloads(value: unknown): Array<Record<string, unkn
       seat: pickNumber(hand, 'seat'),
       status: pickString(hand, 'status'),
       hand: pickStringArray(hand, 'hand'),
+    };
+  });
+}
+
+function redactedJokerCustody(value: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    if (!item || typeof item !== 'object') {
+      return { seq: null, fromSeat: null, toSeat: null, reason: null, turnNumber: null, at: null };
+    }
+    const entry = item as Payload;
+    return {
+      seq: pickNumber(entry, 'seq'),
+      fromSeat: pickNumber(entry, 'fromSeat'),
+      toSeat: pickNumber(entry, 'toSeat'),
+      reason: pickString(entry, 'reason'),
+      turnNumber: pickNumber(entry, 'turnNumber'),
+      at: pickNumber(entry, 'at'),
     };
   });
 }
@@ -405,15 +447,21 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
         seat: pickNumber(payload, 'seat'),
         nextSeat: pickNumber(payload, 'nextSeat'),
       };
-    case 'GAME_OVER':
+    case 'GAME_OVER': {
       // Hands and the seed are revealed only through this terminal event.
+      const reason = pickString(payload, 'reason');
+      // D-4 clarification (owner-approved 2026-12-09): custody history is
+      // disclosed only for a normally completed game. ABANDONED and unknown
+      // terminal reasons fail closed and expose null.
       return {
         winnerSeat: pickNumber(payload, 'winnerSeat'),
-        reason: pickString(payload, 'reason'),
+        reason,
         hands: redactedRevealedHandPayloads(payload.hands),
         jokerHolderSeat: pickNumber(payload, 'jokerHolderSeat'),
+        jokerCustody: isV2NormalEndReason(reason) ? redactedJokerCustody(payload.jokerCustody) : null,
         seed: pickString(payload, 'seed'),
       };
+    }
     case 'FORFEIT':
       return {
         seat: pickNumber(payload, 'seat'),
@@ -462,9 +510,17 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
     case 'NEGOTIATION_PROPOSED':
     case 'EXCHANGE':
     case 'EVENT_APPLIED':
-    case 'SHOWDOWN_RESOLVED':
-      // N-7 and D-10 are unresolved; showdown resolution is unimplemented.
+      // N-7 and D-10 are unresolved.
       return {};
+    case 'SHOWDOWN_RESOLVED':
+      // E5 (owner-approved): revealed selections stay public in the terminal
+      // record. This event is only emitted after the reveal or at game over.
+      return {
+        winnerSeat: pickNumber(payload, 'winnerSeat'),
+        contenders: pickNumberArray(payload, 'contenders'),
+        choices: redactedShowdownChoices(payload.choices),
+        reason: pickString(payload, 'reason'),
+      };
     case 'SHOWDOWN_STARTED': {
       const holder = pickNumber(payload, 'jokerHolderSeat');
       const holderView = viewerIndex !== null && holder === viewerIndex;
