@@ -65,7 +65,7 @@ export function LandingScreen() {
           <dl className={styles.facts}>
             <div>
               <dt>Players</dt>
-              <dd>3 – 8</dd>
+              <dd>4 - 8</dd>
             </div>
             <div>
               <dt>Deck</dt>

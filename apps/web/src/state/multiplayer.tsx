@@ -19,13 +19,9 @@ import {
   type ServerMessage,
 } from '../lib/multiplayer';
 
-export interface LobbyPlayer {
-  readonly seat: number;
-  readonly name: string;
-  readonly ready: boolean;
-  readonly isHost: boolean;
-  readonly connected: boolean;
-}
+import { sortBySeat, upsertPlayer, type LobbyPlayer } from './lobbyRoster';
+
+export type { LobbyPlayer } from './lobbyRoster';
 
 const SPECTATOR_KEY_PREFIX = 'jokers-table:spectator:';
 
@@ -74,34 +70,6 @@ type MultiplayerContextValue = {
 
 const MultiplayerContext = createContext<MultiplayerContextValue | null>(null);
 
-/** The server promotes the lowest occupied seat when a host leaves. */
-function withHost(players: readonly LobbyPlayer[]): readonly LobbyPlayer[] {
-  const hostSeat = players.reduce<number | null>(
-    (lowest, player) => (lowest === null || player.seat < lowest ? player.seat : lowest),
-    null,
-  );
-  return players
-    .map((player) => ({ ...player, isHost: player.seat === hostSeat }))
-    .sort((a, b) => a.seat - b.seat);
-}
-
-function upsertPlayer(players: readonly LobbyPlayer[], next: LobbyPlayer): readonly LobbyPlayer[] {
-  const existing = players.find((player) => player.seat === next.seat);
-  if (!existing) return withHost([...players, next]);
-  return withHost(
-    players.map((player) =>
-      player.seat === next.seat
-        ? {
-            ...player,
-            name: next.name || player.name,
-            ready: next.ready,
-            connected: next.connected,
-          }
-        : player,
-    ),
-  );
-}
-
 const MAX_EVENTS = 40;
 
 export function MultiplayerProvider({ children }: { children: ReactNode }) {
@@ -116,8 +84,9 @@ export function MultiplayerProvider({ children }: { children: ReactNode }) {
   const [players, setPlayers] = useState<readonly LobbyPlayer[]>([]);
   const [events, setEvents] = useState<readonly MultiplayerEvent[]>([]);
 
-  // Host = the lowest occupied seat (the server promotes on departure). Deriving
-  // it from the roster keeps every client in step without a host message.
+  // Host identity is authoritative on the server (first joiner, promoted on
+  // departure). The roster carries the server-provided isHost flag; never
+  // re-elect a host here or a later joiner in a recycled seat would win.
   const seated = seat !== null && seat >= 0;
   const hostSeat = players.find((player) => player.isHost)?.seat ?? null;
   const isHost = seated && hostSeat === seat;
@@ -142,20 +111,23 @@ export function MultiplayerProvider({ children }: { children: ReactNode }) {
         }
         break;
       }
-      case 'PLAYER_JOINED':
+      case 'PLAYER_JOINED': {
+        // A re-advertisement (server host promotion) reuses PLAYER_JOINED for a
+        // seat that is already in the roster; genuine joins are new seats.
         setPlayers((current) =>
           upsertPlayer(current, {
             seat: message.seat,
             name: message.name,
             ready: current.find((player) => player.seat === message.seat)?.ready ?? false,
-            isHost: false,
+            isHost: current.some((player) => player.seat === message.seat),
             connected: true,
           }),
         );
         break;
+      }
       case 'PLAYER_LEFT':
         setPlayers((current) =>
-          withHost(current.filter((player) => player.seat !== message.seat)),
+          sortBySeat(current.filter((player) => player.seat !== message.seat)),
         );
         break;
       case 'PRESENCE':
@@ -166,7 +138,7 @@ export function MultiplayerProvider({ children }: { children: ReactNode }) {
                   ? { ...player, connected: message.connected }
                   : player,
               )
-            : withHost([
+            : sortBySeat([
                 ...current,
                 {
                   seat: message.seat,
@@ -184,7 +156,7 @@ export function MultiplayerProvider({ children }: { children: ReactNode }) {
             ? current.map((player) =>
                 player.seat === message.seat ? { ...player, ready: message.ready } : player,
               )
-            : withHost([
+            : sortBySeat([
                 ...current,
                 {
                   seat: message.seat,

@@ -9,6 +9,7 @@ import type { Player } from '../data/mockTable';
 import { copyText } from '../lib/storage';
 import { cx } from '../lib/cx';
 import { inviteText, readRoomMeta } from '../lib/room';
+import { canStartTable } from '../state/lobbyRoster';
 import { useMultiplayer, type LobbyPlayer } from '../state/multiplayer';
 import { useProfile } from '../state/profile';
 import { useToast } from '../state/toast';
@@ -321,7 +322,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               size="lg"
               iconRight="play"
               full
-              disabled={!youAreHost || !allReady}
+              disabled={!canStartTable(roster, seat, MIN_PLAYERS)}
               onClick={startGame}
             >
               {youAreHost ? 'Start the table' : 'Waiting for the host'}
