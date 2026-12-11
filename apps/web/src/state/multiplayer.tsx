@@ -210,7 +210,9 @@ export function MultiplayerProvider({ children }: { children: ReactNode }) {
         setEvents((current) => [...current, message.event].slice(-MAX_EVENTS));
         break;
       case 'ERROR':
-        setError(message.message);
+        // A stale intent lost a race with a newer broadcast. The next STATE
+        // already carries the authoritative table, so this is not user-facing.
+        if (message.code !== 'STALE_STATE') setError(message.message);
         break;
       default:
         break;
