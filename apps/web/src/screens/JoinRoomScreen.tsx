@@ -15,7 +15,7 @@ export function JoinRoomScreen() {
   const { profile, update } = useProfile();
   const { navigate } = useRouter();
   const { notify } = useToast();
-  const { joinRoom } = useMultiplayer();
+  const { joinRoom, watchRoom } = useMultiplayer();
 
   const [code, setCode] = useState(() => {
     const fromQuery = new URLSearchParams(window.location.search).get('code') ?? '';
@@ -91,6 +91,24 @@ export function JoinRoomScreen() {
     }
   };
 
+  const handleSpectate = async () => {
+    if (code.length !== 8) {
+      setError('Enter the complete eight-character room code.');
+      return;
+    }
+    const cleanedName = name.trim() || 'Guest';
+    if (cleanedName.length >= 2) {
+      update({ name: cleanedName, sigilSeed: cleanedName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'guest' });
+    }
+    try {
+      await watchRoom(code, cleanedName);
+      notify('Watching the table. Private hands stay hidden.');
+      navigate(`/table/${code}`);
+    } catch (watchError) {
+      setError(watchError instanceof Error ? watchError.message : 'The table could not be watched.');
+    }
+  };
+
   return (
     <div className={styles.layout}>
       <div className={styles.backRow}>
@@ -156,6 +174,16 @@ export function JoinRoomScreen() {
             <div className={styles.actions}>
               <Button type="submit" size="lg" iconRight="chevronRight" full>
                 Take a seat
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                iconLeft="eye"
+                full
+                onClick={handleSpectate}
+              >
+                Watch without a seat
               </Button>
             </div>
           </form>

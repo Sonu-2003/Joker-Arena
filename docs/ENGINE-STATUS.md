@@ -6,6 +6,10 @@ green; engine typecheck green. Server typecheck retains a
 pre-existing missing `@cloudflare/workers-types` baseline failure.
 **Update 2026-12-08:** Batch 1.5 (v2 redaction) is complete; engine suite is 106/106 and server
 typecheck now passes. The historical status text above is retained.
+**Update 2026-12-12:** the v2 ruleset is complete through the full game loop and is wired into the
+server and web client (`v2engine`, `v2room`, `v2gateway`). Engine suite 158/158, server suite 31/31,
+all three package typechecks green. Random Events (D-3/D-10), rematch (R-1…R-6) and D-8/D-9 closure
+remain unimplemented by design; see `docs/design/v2-remaining-decision-register.md`.
 **Version:** 0.1 · **Updated:** 2026-12-07
 
 ## Scope

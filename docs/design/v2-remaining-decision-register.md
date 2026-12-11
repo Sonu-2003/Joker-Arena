@@ -6,6 +6,20 @@ and Joker inspection are **deferred**. **Scope:** design documentation only; no 
 
 **Status vocabulary:** **APPROVED** · **PROPOSED** · **DEFERRED** · **CONTRADICTORY**.
 
+> **Implementation status (2026-12-12, v2 integration):** the v2 engine and its server/web
+> integration are implemented: v2 full loop (draw → match/discard → claims/challenges → deferred
+> negotiation → victory/showdown), Joker custody, redaction, reconnect and stale-action rejection.
+> Engine suite: 158 tests; server suite: 31 tests (four-player start, full terminal game, spectator
+> privacy, negotiation privacy, stale/duplicate actions, reconnect grace). Negotiation and the Final
+> Showdown follow the approved contract above.
+>
+> **Still unimplemented / unresolved (deliberately not invented):** Random Events (D-3
+> CONTRADICTORY, D-10 PROPOSED — no catalogue, triggers, effects or RNG draw point; `EVENT_APPLIED`
+> payloads stay `{}`), D-8/D-9 closure (cost gating only, no per-turn resolution-ability flag), the
+> D-4 Influence-paid inspection variant, and R-1…R-6 restart/rematch. D-5 is implemented as 4–8
+> players with a UI default of 6; no alternate player-count ruling was approved. A displayed turn
+> deadline is not enforced by an automatic forfeit rule (only the reconnect grace forfeits).
+
 **Purpose:** one concise index of every gameplay decision, its status, and what it gates. It records what
 exists in code today so no open item is mistaken for an approval, and it does **not** invent approvals.
 

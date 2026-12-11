@@ -49,7 +49,7 @@ export function LandingScreen() {
           </h1>
 
           <p className={styles.lede}>
-            A private card salon for three to eight players. Shed your hand, mind the Joker, and
+            A private card salon for four to eight players. Shed your hand, mind the Joker, and
             keep your seat at the table.
           </p>
 

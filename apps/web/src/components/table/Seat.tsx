@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { Player } from '../../data/mockTable';
 import { cx } from '../../lib/cx';
 import { Avatar } from '../avatars/Avatar';
@@ -12,11 +12,13 @@ type SeatProps = {
   style?: CSSProperties;
   className?: string;
   compact?: boolean;
+  /** Extra chips (resources, claims, Joker, dealer) below the status row. */
+  footer?: ReactNode;
   /** When set, the seat is an actionable target (e.g. draw from this hand). */
   onSelect?: () => void;
 };
 
-export function Seat({ player, isTurn = false, style, className, compact = false, onSelect }: SeatProps) {
+export function Seat({ player, isTurn = false, style, className, compact = false, footer, onSelect }: SeatProps) {
   const out = player.status === 'eliminated';
   const offline = player.status === 'offline' || !player.connected;
 
@@ -81,6 +83,7 @@ export function Seat({ player, isTurn = false, style, className, compact = false
           ) : null}
           <PlayerStatusPill status={player.status} className={styles.statusPill} />
         </div>
+        {footer ? <div className={styles.extra}>{footer}</div> : null}
       </div>
 
       {isTurn ? <span className={styles.turnLabel}>Turn</span> : null}

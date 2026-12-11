@@ -19,6 +19,17 @@ clients synchronously (pair sockets may not fire `open`), and derives the room c
 URL. The DO currently keeps room state in memory; SQLite persistence, WebSocket hibernation wiring,
 and alarm-based turn timeouts remain follow-ups in the DO layer. See [PROGRESS](../PROGRESS.md).
 
+**Implementation status (2026-12-12, v2):** the paragraph above describes the V1 path and is kept as
+historical provenance. The live path is the isolated v2 stack: `apps/server/src/v2protocol.ts`
+(client/server contracts), `v2room.ts` (authoritative lobby + engine adapter: 4–8 players, seat
+tokens, stale-version and duplicate-request rejection, forfeit and reconnect grace) and
+`v2gateway.ts` (socket hub: per-viewer redaction, spectator projection, event fan-out).
+`do.ts` wires `TableRoomDO` to `V2RoomHub` and runs an alarm-based grace sweep. The web client
+(`apps/web/src/lib/multiplayer.ts`, `state/multiplayer.tsx`, lobby/table screens) sends versioned
+actions and renders the full v2 loop: private hand and drawn card, public counts, claims and
+challenges, participant-private negotiation with deferred execution, secret Final Showdown, and
+terminal reveal/custody. Engine suite 158, server suite 31; see [TESTING](../TESTING.md).
+
 ```
                        Cloudflare edge
   ┌──────────────────────────────────────────────────────────┐

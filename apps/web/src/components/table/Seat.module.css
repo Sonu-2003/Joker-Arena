@@ -121,6 +121,18 @@
   letter-spacing: 0.02em;
 }
 
+.extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.22rem;
+  margin-top: 0.05rem;
+}
+
+.extra:empty {
+  display: none;
+}
+
 .turnLabel {
   position: absolute;
   top: -10px;

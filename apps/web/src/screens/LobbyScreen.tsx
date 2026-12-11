@@ -18,6 +18,8 @@ type LobbyScreenProps = {
   code: string;
 };
 
+const MIN_PLAYERS = 4;
+
 type SeatTileProps = {
   player: Player;
   isYou?: boolean;
@@ -46,7 +48,11 @@ function SeatTile({ player, isYou = false }: SeatTileProps) {
             {isYou ? <span className={styles.youBadge}>You</span> : null}
           </div>
           <p className={styles.seatSource}>
-            {isYou ? 'This browser · connected' : 'Connected at this table'}
+            {isYou
+              ? 'This browser · connected'
+              : player.connected
+                ? 'Connected at this table'
+                : 'Disconnected · seat held'}
           </p>
         </div>
       </div>
@@ -66,7 +72,17 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
   const { profile } = useProfile();
   const { navigate } = useRouter();
   const { notify } = useToast();
-  const { status, phase, error, send, isHost, seat, players } = useMultiplayer();
+  const {
+    status,
+    phase,
+    error,
+    send,
+    isHost,
+    seat,
+    players,
+    spectator,
+    resume,
+  } = useMultiplayer();
   const startedRef = useRef(false);
   const meta = useMemo(() => readRoomMeta(code), [code]);
 
@@ -75,16 +91,27 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
 
   const capacity = meta?.seats ?? 8;
   const roomName = meta?.name ?? 'The back room';
-  const connected = status === 'connected' && seat !== null;
+  const connected = (status === 'connected' && seat !== null) || spectator;
+  const isSeated = seat !== null && seat >= 0;
   // Before admission (direct visit) show only this browser's placeholder seat.
   const roster: readonly LobbyPlayer[] = players.length > 0
     ? players
-    : [{ seat: seat ?? -1, name: profile.name, ready, isHost }];
-  const youAreHost = isHost || (seat === null && meta?.host === profile.name);
+    : isSeated
+      ? [{ seat, name: profile.name, ready, isHost, connected: true }]
+      : [];
+  const youAreHost = isHost && isSeated;
   const hostName = roster.find((player) => player.isHost)?.name ?? meta?.host ?? 'the host';
   const occupied = roster.length;
   const openSeats = Math.max(0, capacity - occupied);
-  const allReady = occupied >= 3 && roster.every((player) => player.ready);
+  const allReady = occupied >= MIN_PLAYERS && roster.every((player) => player.ready);
+
+  // A refreshed tab has no socket yet. Reclaim the seat (or spectator view).
+  useEffect(() => {
+    if (status !== 'idle' || seat !== null) return;
+    void resume(code, profile.name).catch((resumeError: unknown) => {
+      notify(resumeError instanceof Error ? resumeError.message : 'Could not rejoin the table.');
+    });
+  }, [code, profile.name, resume, seat, status, notify]);
 
   // Keep the switch in step with the server-broadcast ready flag for my seat.
   useEffect(() => {
@@ -102,7 +129,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
 
   const toggleReady = (next: boolean) => {
     setReady(next);
-    if (seat !== null) {
+    if (seat !== null && seat >= 0) {
       send({ type: 'READY', requestId: crypto.randomUUID(), seat, ready: next });
     }
   };
@@ -113,7 +140,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
   };
 
   const leaveLobby = () => {
-    if (seat !== null) {
+    if (seat !== null && seat >= 0) {
       send({ type: 'LEAVE', requestId: crypto.randomUUID(), seat });
     }
   };
@@ -127,11 +154,11 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
         ? profile.sigilSeed
         : player.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'guest',
       cardCount: 0,
-      status: player.ready ? 'ready' : 'waiting',
+      status: !player.connected ? 'offline' : player.ready ? 'ready' : 'waiting',
       isHost: player.isHost,
       isYou,
       voice: 'off',
-      connected: true,
+      connected: player.connected,
     };
     return { tile, isYou };
   });
@@ -183,9 +210,16 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
         <p>
           {connected ? (
             <>
-              <strong>Live lobby.</strong> You are seat {(seat ?? 0) + 1}
-              {youAreHost ? ' · you host this table' : ''}. Share the code — the deal starts when
-              at least three players are seated and everyone is ready.
+              <strong>{spectator ? 'Watching live.' : 'Live lobby.'}</strong>{' '}
+              {spectator ? (
+                <>You are watching without a seat. Spectators never see private hands.</>
+              ) : (
+                <>
+                  You are seat {(seat ?? 0) + 1}
+                  {youAreHost ? ' · you host this table' : ''}. Share the code — the deal starts
+                  when at least four players are seated and everyone is ready.
+                </>
+              )}
             </>
           ) : (
             <>
@@ -269,12 +303,18 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
             </dl>
 
             <div className={styles.readyBlock}>
-              <Switch
-                label="I'm ready"
-                checked={ready}
-                onChange={toggleReady}
-                hint="Your seat shows ready to everyone at the table."
-              />
+              {spectator ? (
+                <p className={styles.startHint}>
+                  You are spectating. Ask the host for a seat to join the game.
+                </p>
+              ) : (
+                <Switch
+                  label="I'm ready"
+                  checked={ready}
+                  onChange={toggleReady}
+                  hint="Your seat shows ready to everyone at the table."
+                />
+              )}
             </div>
 
             <Button
@@ -290,7 +330,7 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
               {error ??
                 (allReady
                   ? 'Everyone is ready — the host can deal the table.'
-                  : 'The deal starts when at least three players are seated and everyone is ready.')}
+                  : `The deal starts when at least ${MIN_PLAYERS} players are seated and everyone is ready.`)}
             </p>
 
             <Button variant="ghost" size="sm" full iconLeft="copy" onClick={copyInvite}>
@@ -305,8 +345,9 @@ export function LobbyScreen({ code }: LobbyScreenProps) {
             <div>
               <p className={styles.noteTitle}>A note on the room</p>
               <p className={styles.noteBody}>
-                Seats and ready flags live on the server. Refreshing the lobby takes a new open
-                seat; once the deal starts, closing the tab forfeits your seat.
+                Seats, ready flags and the v2 game live on the server. Refreshing reclaims your seat
+                with a private reconnect token; while a game runs, a drop is held briefly before the
+                seat forfeits.
               </p>
             </div>
           </div>

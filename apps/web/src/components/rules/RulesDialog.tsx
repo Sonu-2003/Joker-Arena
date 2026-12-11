@@ -10,19 +10,31 @@ type RulesDialogProps = {
 const STEPS = [
   {
     title: 'The deal',
-    body: 'Three to eight players. Five cards each from a shuffled fifty-three card deck. No pairs are removed for you.',
+    body: 'Four to eight players. Five cards each from a shuffled fifty-three card deck. Every seat begins with 2 Resolve and 3 Influence.',
   },
   {
     title: 'The turn',
-    body: 'Draw from the central deck. When it is empty, choose a hand and draw a random card from it. Match a rank, or discard one card.',
+    body: 'Draw from the central deck; once it is empty, name an opponent and draw a random card from their hand. Match a rank to discard a pair, or discard one card.',
   },
   {
     title: 'The Joker',
-    body: 'The Joker cannot be discarded. If you draw it from another player, that player is out — and the Joker is yours.',
+    body: 'The Joker cannot be discarded. Drawing it from a hand takes that player out, and the Joker becomes yours. The holder is only shown to the holder.',
+  },
+  {
+    title: 'Claims and challenges',
+    body: 'Before you draw, spend 1 Influence to claim you will keep the drawn card or discard it. Anyone may spend 1 Influence to challenge. A true claim restores Resolve; a false claim costs Influence.',
+  },
+  {
+    title: 'Negotiation',
+    body: 'Before you draw, spend 1 Influence to propose a one-for-one exchange. Your target may accept or decline privately. Accepted swaps execute after claim judgment.',
+  },
+  {
+    title: 'Abilities',
+    body: 'Spend Resolve to play a court card from your hand: Ace cancels a match, King redirects a draw, Queen protects a discard option, Jack keeps the drawn card.',
   },
   {
     title: 'The last hand',
-    body: 'Reach zero cards and you are eliminated. The last player standing must be holding the Joker.',
+    body: 'Reach zero cards and you are eliminated. One survivor holding the Joker wins; two survivors enter the secret Final Showdown. A showdown tie ends in a draw.',
   },
 ];
 

@@ -11,7 +11,7 @@ const ROOM_PATH_PATTERN = /^\/api\/rooms\/([A-Z2-9]+)$/;
 function clampSeats(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(parsed)) return 8;
-  return Math.min(8, Math.max(3, Math.trunc(parsed)));
+  return Math.min(8, Math.max(4, Math.trunc(parsed)));
 }
 
 export default {

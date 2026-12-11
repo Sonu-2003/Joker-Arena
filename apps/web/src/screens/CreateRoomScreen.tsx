@@ -12,7 +12,7 @@ import { useMultiplayer } from '../state/multiplayer';
 import { useToast } from '../state/toast';
 import styles from './RoomScreen.module.css';
 
-const SEAT_CHOICES = [3, 4, 5, 6, 7, 8] as const;
+const SEAT_CHOICES = [4, 5, 6, 7, 8] as const;
 
 export function CreateRoomScreen() {
   const { profile, update } = useProfile();
@@ -124,7 +124,7 @@ export function CreateRoomScreen() {
                 ))}
               </div>
               <p className={styles.helper}>
-                Three to eight players, including you. Empty seats stay open until you begin.
+                Four to eight players, including you. Empty seats stay open until you begin.
               </p>
             </fieldset>
 
