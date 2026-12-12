@@ -235,6 +235,24 @@
   }
 }
 
+/* At 320px wide, seven or eight seats can share a row; a narrower pill keeps
+   neighbouring seats from overlapping. */
+@media (max-width: 420px) {
+  .seat {
+    max-width: 116px;
+    gap: 0.34rem;
+    padding: 0.22rem 0.44rem 0.22rem 0.26rem;
+  }
+
+  .name {
+    font-size: 0.66rem;
+  }
+
+  .count {
+    font-size: 0.54rem;
+  }
+}
+
 .actionable {
   cursor: pointer;
 }

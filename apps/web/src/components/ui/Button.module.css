@@ -184,3 +184,15 @@
     display: none;
   }
 }
+
+/* Touch devices: raise small controls to a comfortable target size. */
+@media (pointer: coarse) {
+  .sm {
+    min-height: 44px;
+  }
+
+  .icon-sm {
+    width: 44px;
+    height: 44px;
+  }
+}
