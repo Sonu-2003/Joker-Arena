@@ -95,12 +95,13 @@ export function LandingScreen() {
   // Compute the replay CTA button conditionally
   const replayButton = onboardingState !== 'idle' ? (
     <button
+      type="button"
       className={styles.replayCta}
       onClick={handleReplay}
-      aria-label="Replay Onboarding"
+      aria-label="Replay the introduction"
     >
-      <Icon name="shuffle" size={18} />
-      <span>Replay Onboarding</span>
+      <Icon name="shuffle" size={14} />
+      <span>Replay introduction</span>
     </button>
   ) : null;
 
@@ -114,8 +115,6 @@ export function LandingScreen() {
 
   return (
     <div className={styles.landing}>
-      {replayButton}
-
       <section className={styles.hero}>
         <div className={styles.copy}>
           <p className={styles.eyebrow}>
@@ -198,10 +197,14 @@ export function LandingScreen() {
           <span className={styles.previewDot} aria-hidden="true" />
           Frontend preview · mock data only · no game service connected
         </p>
-        <button type="button" className={styles.footerLink} onClick={() => setRulesOpen(true)}>
-          Read the house rules
-          <Icon name="chevronRight" size={13} />
-        </button>
+        <div className={styles.footerActions}>
+          {replayButton}
+          {replayButton ? <span className={styles.footerDivider} aria-hidden="true" /> : null}
+          <button type="button" className={styles.footerLink} onClick={() => setRulesOpen(true)}>
+            Read the house rules
+            <Icon name="chevronRight" size={13} />
+          </button>
+        </div>
       </footer>
 
       <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
