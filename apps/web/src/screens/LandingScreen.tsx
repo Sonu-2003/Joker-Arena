@@ -6,7 +6,7 @@ import { Icon, type IconName } from '../components/ui/Icon';
 import { PlayingCard } from '../components/cards/PlayingCard';
 import { cardById, JOKER } from '../game/cards';
 import { RulesDialog } from '../components/rules/RulesDialog';
-import HowToPlayScreen from '../screens/HowToPlayScreen';
+import { Onboarding } from './onboarding/Onboarding';
 import styles from './LandingScreen.module.css';
 
 type OnboardingState = 'idle' | 'showing' | 'completed' | 'skipped';
@@ -39,14 +39,13 @@ export function LandingScreen() {
 
   // Handler for replay CTA - separate function to avoid brace nesting issues in JSX
   const handleReplay = () => {
-    setOnboardingState('showing');
     try {
       localStorage.removeItem('jokers-table-onboarding-completed');
       localStorage.removeItem('jokers-table-onboarding-skipped');
     } catch {
       // best effort
     }
-    window.location.reload();
+    setOnboardingState('showing');
   };
 
   useEffect(() => {
@@ -108,7 +107,7 @@ export function LandingScreen() {
   if (onboardingState === 'showing') {
     return (
       <div className={styles.landing}>
-        <HowToPlayScreen onFinish={handleFinish} onSkip={handleSkip} />
+        <Onboarding onFinish={handleFinish} onSkip={handleSkip} />
       </div>
     );
   }
