@@ -20,3 +20,7 @@ bindings = [{ name = "ROOMS", class_name = "TableRoomDO" }]
 [exports.TableRoomDO]
 type = "durable-object"
 storage = "sqlite"
+
+[alias]
+pattern = "@jokers-table/engine/v2"
+replace = "./node_modules/@jokers-table/engine/src/v2/index.ts"
