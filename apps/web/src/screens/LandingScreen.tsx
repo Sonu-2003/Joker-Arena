@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from '../app/router';
 import { cx } from '../lib/cx';
-import { cardById, JOKER } from '../game/cards';
 import { Button } from '../components/ui/Button';
 import { Icon, type IconName } from '../components/ui/Icon';
 import { PlayingCard } from '../components/cards/PlayingCard';
+import { cardById, JOKER } from '../game/cards';
 import { RulesDialog } from '../components/rules/RulesDialog';
+import HowToPlayScreen from '../screens/HowToPlayScreen';
 import styles from './LandingScreen.module.css';
+
+type OnboardingState = 'idle' | 'showing' | 'completed' | 'skipped';
 
 const PILLARS: Array<{ icon: IconName; title: string; body: string }> = [
   {
@@ -32,9 +35,88 @@ const NINE = cardById('9D');
 export function LandingScreen() {
   const { navigate } = useRouter();
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [onboardingState, setOnboardingState] = useState<OnboardingState>('idle');
+
+  // Handler for replay CTA - separate function to avoid brace nesting issues in JSX
+  const handleReplay = () => {
+    setOnboardingState('showing');
+    try {
+      localStorage.removeItem('jokers-table-onboarding-completed');
+      localStorage.removeItem('jokers-table-onboarding-skipped');
+    } catch {
+      // best effort
+    }
+    window.location.reload();
+  };
+
+  useEffect(() => {
+    const path = window.location.pathname;
+    const isDirectRoomEntry =
+      /^\/table\/[a-zA-Z0-9]+$/.test(path) ||
+      /^\/lobby\/[a-zA-Z0-9]+$/.test(path) ||
+      path === '/create' ||
+      path === '/join';
+
+    if (isDirectRoomEntry) {
+      setOnboardingState('completed');
+      return;
+    }
+
+    const completed = localStorage.getItem('jokers-table-onboarding-completed');
+    const skipped = localStorage.getItem('jokers-table-onboarding-skipped');
+
+    if (completed === '1' || skipped === '1') {
+      setOnboardingState('completed');
+      return;
+    }
+
+    setOnboardingState('showing');
+  }, [navigate]);
+
+  const handleSkip = () => {
+    setOnboardingState('skipped');
+    try {
+      localStorage.setItem('jokers-table-onboarding-skipped', '1');
+    } catch {
+      // best effort
+    }
+    navigate('/', { replace: true });
+  };
+
+  const handleFinish = () => {
+    setOnboardingState('completed');
+    try {
+      localStorage.setItem('jokers-table-onboarding-completed', '1');
+    } catch {
+      // best effort
+    }
+    navigate('/', { replace: true });
+  };
+
+  // Compute the replay CTA button conditionally
+  const replayButton = onboardingState !== 'idle' ? (
+    <button
+      className={styles.replayCta}
+      onClick={handleReplay}
+      aria-label="Replay Onboarding"
+    >
+      <Icon name="shuffle" size={18} />
+      <span>Replay Onboarding</span>
+    </button>
+  ) : null;
+
+  if (onboardingState === 'showing') {
+    return (
+      <div className={styles.landing}>
+        <HowToPlayScreen onFinish={handleFinish} onSkip={handleSkip} />
+      </div>
+    );
+  }
 
   return (
     <div className={styles.landing}>
+      {replayButton}
+
       <section className={styles.hero}>
         <div className={styles.copy}>
           <p className={styles.eyebrow}>

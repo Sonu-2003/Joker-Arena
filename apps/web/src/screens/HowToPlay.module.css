@@ -1,0 +1,179 @@
+.howToPlayRoot {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--page-pad);
+  background:
+    radial-gradient(120% 80% at 50% -10%, #251a1f 0%, transparent 52%),
+    radial-gradient(90% 64% at 50% 108%, #1b0a11 0%, transparent 62%),
+    var(--ink);
+  color: var(--ivory);
+  font-family: var(--font-ui);
+  overflow-x: hidden;
+}
+
+.progressBar {
+  width: 100%;
+  max-width: 640px;
+  height: 4px;
+  background: var(--smoke);
+  border-radius: var(--radius-pill);
+  margin-bottom: 24px;
+  overflow: hidden;
+}
+
+.progressFilled {
+  height: 100%;
+  background: var(--gold);
+  width: 20%;
+  transition: width 0.4s ease;
+}
+
+.progressText {
+  text-align: center;
+  margin-top: 8px;
+  font-size: 0.68rem;
+  color: var(--ash);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.onboardingHeader {
+  max-width: 640px;
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.onboardingTitle {
+  font-family: var(--font-display);
+  font-size: 1.875rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+
+.onboardingSubtitle {
+  font-size: 0.85rem;
+  color: var(--ash);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.onboardingMain {
+  max-width: 640px;
+  width: 100%;
+}
+
+.onboardingSection {
+  margin-bottom: 24px;
+}
+
+.sectionTitle {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  margin-bottom: 16px;
+  color: var(--ivory);
+}
+
+.sectionBody {
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--ash-dim, #787080);
+}
+
+.navigation {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  max-width: 640px;
+}
+
+.navButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1.2rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ivory);
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.navButton:hover {
+  background: rgba(201, 162, 39, 0.08);
+  border-color: var(--line);
+  color: var(--champagne);
+}
+
+.navButton:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.navButton:active {
+  transform: translateY(1px);
+}
+
+.primaryButton {
+  background: linear-gradient(180deg, #e7c96a 0%, #c9a227 58%, #a9861c 100%);
+  border-color: rgba(244, 238, 226, 0.55);
+  color: #191307;
+  font-weight: 700;
+}
+
+.primaryButton:hover {
+  background: linear-gradient(180deg, #f0d47e 0%, #d8b23d 58%, #b99627 100%);
+  border-color: rgba(244, 238, 226, 0.7);
+  color: #191307;
+}
+
+.secondaryButton {
+  color: var(--ivory-dim);
+  background: transparent;
+  border-color: transparent;
+}
+
+.secondaryButton:hover {
+  color: var(--ivory);
+  background: rgba(244, 238, 226, 0.05);
+}
+
+@media (max-width: 480px) {
+  .navigation {
+    gap: 8px;
+  }
+
+  .navButton {
+    padding: 0.4rem 0.8rem;
+    font-size: 0.65rem;
+  }
+
+  .onboardingSection {
+    margin-bottom: 16px;
+  }
+
+  .sectionTitle {
+    font-size: 1.25rem;
+  }
+
+  .sectionBody {
+    font-size: 0.75rem;
+    line-height: 1.5;
+  }
+}
