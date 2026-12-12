@@ -263,6 +263,8 @@ export interface V2GameState {
   readonly seed: string;
   readonly seedCommit: string;
   readonly rngCursor: number;
+  readonly eventDeck: readonly CardId[];
+  readonly eventDrawIndex: number;
   readonly winnerSeat: number | null;
   readonly endReason: V2EndReason | null;
   readonly createdAt: number;

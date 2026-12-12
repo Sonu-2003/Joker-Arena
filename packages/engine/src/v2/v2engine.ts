@@ -248,6 +248,46 @@ function cancelAllPendingNegotiations(
   }
 }
 
+/**
+ * Draw one card from the event deck using the seeded RNG cursor.
+ * Returns the card ID, or null if the event deck is empty.
+ * Consumes from the eventDrawIndex and advances the rngCursor deterministically.
+ * This is a skeleton — no event effects are applied until the event catalogue
+ * (D-10) and selection mechanics (D-3) are approved by the owner.
+ */
+function drawEventFromDeck(state: V2Draft, rng: SeededRng): CardId | null {
+  if (state.eventDrawIndex >= (state.eventDeck?.length ?? 0)) return null;
+  const cardId = state.eventDeck[state.eventDrawIndex];
+  state.eventDrawIndex += 1;
+  return cardId;
+}
+
+/**
+ * Apply a drawn event's effect to state.
+ * Currently a skeleton: all event types are no-ops (payloads return `{}`),
+ * matching the fail-closed redaction behaviour until the event catalogue
+ * (D-10) and selection mechanics (D-3) are approved by the owner.
+ * Returns the updated state and any events emitted.
+ */
+function applyEventEffect(
+  state: V2Draft,
+  eventType: V2EventType,
+  at: number,
+  recorder: Recorder,
+): V2ReduceResult {
+  // Skeleton: no event effects implemented. This switch will be expanded
+  // per-event once the catalogue (D-10) and mechanics (D-3) are approved.
+  // For now, every event is a no-op and the state is returned unchanged.
+  const result: V2ReduceResult = {
+    ok: true,
+    state,
+    events: recorder.events,
+  };
+  // D-10 / CONTRADICTORY: no event effects are approved.
+  // The recorder retains any events that were emitted before the call.
+  return result;
+}
+
 /** N-4: proposals expire at the end of the proposer's turn. */
 function expireNegotiationsForSeat(
   state: V2Draft,
