@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from '../app/router';
 import { cx } from '../lib/cx';
 import { Button } from '../components/ui/Button';
@@ -32,10 +32,35 @@ const PILLARS: Array<{ icon: IconName; title: string; body: string }> = [
 const QUEEN = cardById('QH');
 const NINE = cardById('9D');
 
+// Resolve the first paint synchronously so a first-time guest sees the
+// introduction immediately, never a flash of the home page underneath it.
+function resolveInitialOnboardingState(): OnboardingState {
+  const path = window.location.pathname;
+  const isDirectRoomEntry =
+    /^\/table\/[a-zA-Z0-9]+$/.test(path) ||
+    /^\/lobby\/[a-zA-Z0-9]+$/.test(path) ||
+    path === '/create' ||
+    path === '/join';
+
+  if (isDirectRoomEntry) return 'completed';
+
+  try {
+    const completed = localStorage.getItem('jokers-table-onboarding-completed');
+    const skipped = localStorage.getItem('jokers-table-onboarding-skipped');
+    if (completed === '1' || skipped === '1') return 'completed';
+  } catch {
+    // Storage can be unavailable; a new guest should still see the intro.
+  }
+
+  return 'showing';
+}
+
 export function LandingScreen() {
   const { navigate } = useRouter();
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [onboardingState, setOnboardingState] = useState<OnboardingState>('idle');
+  const [onboardingState, setOnboardingState] = useState<OnboardingState>(
+    resolveInitialOnboardingState,
+  );
 
   // Handler for replay CTA - separate function to avoid brace nesting issues in JSX
   const handleReplay = () => {
@@ -47,30 +72,6 @@ export function LandingScreen() {
     }
     setOnboardingState('showing');
   };
-
-  useEffect(() => {
-    const path = window.location.pathname;
-    const isDirectRoomEntry =
-      /^\/table\/[a-zA-Z0-9]+$/.test(path) ||
-      /^\/lobby\/[a-zA-Z0-9]+$/.test(path) ||
-      path === '/create' ||
-      path === '/join';
-
-    if (isDirectRoomEntry) {
-      setOnboardingState('completed');
-      return;
-    }
-
-    const completed = localStorage.getItem('jokers-table-onboarding-completed');
-    const skipped = localStorage.getItem('jokers-table-onboarding-skipped');
-
-    if (completed === '1' || skipped === '1') {
-      setOnboardingState('completed');
-      return;
-    }
-
-    setOnboardingState('showing');
-  }, [navigate]);
 
   const handleSkip = () => {
     setOnboardingState('skipped');
