@@ -265,6 +265,12 @@ export interface V2GameState {
   readonly rngCursor: number;
   readonly eventDeck: readonly CardId[];
   readonly eventDrawIndex: number;
+  readonly eventTriggerRound: number | null;
+  /** Round on which the current event was triggered, or null if no event is pending. */
+  readonly eventActiveRound: number | null;
+  /** Round on which the current active event was triggered. */
+  readonly eventExpireRound: number | null;
+  /** Round at which the current event effect expires, or null. */
   readonly winnerSeat: number | null;
   readonly endReason: V2EndReason | null;
   readonly createdAt: number;

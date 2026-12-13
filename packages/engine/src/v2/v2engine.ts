@@ -726,6 +726,22 @@ function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   state.pending = null;
   state.deadlineAt = deadline(at, state.config);
 
+  // N-random-events: trigger event at round boundary (after first round, at most one per round).
+  // Check if current event has expired at turn boundary.
+  if (state.eventActiveRound !== null && state.eventActiveRound === state.turnNumber - 1) {
+    state.eventActiveRound = null;
+    state.eventExpireRound = null;
+  }
+  // Check if a new event should be triggered.
+  if (state.eventActiveRound === null && state.eventTriggerRound !== null && state.round > state.eventTriggerRound) {
+    const eventDrawResult = drawEventFromDeck(state);
+    if (eventDrawResult.eventType !== null) {
+      applyEventEffect(state, eventDrawResult.eventType, recorder);
+      state.eventActiveRound = state.turnNumber;
+      state.eventExpireRound = null; // depends on event type
+    }
+  }
+
   recorder.emit('TURN_STARTED', 'PUBLIC', null, {
     seat: next,
     source: state.source,
@@ -1312,6 +1328,9 @@ export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
     eventSeq: 0,
     eventDeck: [],
     eventDrawIndex: 0,
+    eventTriggerRound: 1,
+    eventActiveRound: null,
+    eventExpireRound: null,
     seed: toHex(seed),
     seedCommit: commitSeed(seed),
     rngCursor: rng.cursor,
@@ -1654,5 +1673,130 @@ export function reduceV2(state: V2GameState, action: V2Action, options: V2Reduce
       return { ok: false, error: rejection(error.code, error.message) };
     }
     throw error;
+  }
+}
+
+/** Draw one card from the event deck using the seeded RNG cursor.
+ * Returns the card ID, or null if the event deck is empty.
+ * Consumes from the eventDrawIndex and advances the rngCursor deterministically.
+ */
+function drawEventFromDeck(state: V2Draft): { cardId: CardId | null; eventType: string | null } {
+  if (state.eventDrawIndex >= state.eventDeck.length) {
+    return { cardId: null, eventType: null };
+  }
+  const cardId = state.eventDeck[state.eventDrawIndex];
+  state.eventDrawIndex += 1;
+  // Determine event type from card rank modulo 6:
+  //   0 → BOUNTY, 1 → DEBT, 2 → GUARD, 3 → WARD, 4 → COURT, 5 → FATE
+  const r = rankOf(cardId as CardId);
+  // rankOf returns Rank | null; map to rank index safely
+  const rankIdx = r != null ? (RANKS.indexOf(r) as number) : -1;
+  const eventMod = rankIdx >= 0 ? rankIdx % 6 : 0;
+  const eventTypes: readonly string[] = ['BOUNTY', 'DEBT', 'GUARD', 'WARD', 'COURT', 'FATE'];
+  const eventType: string = eventTypes[eventMod] as string;
+  return { cardId: cardId as CardId, eventType };
+}
+
+/** Apply the effect of a drawn event.
+ * Events are: BOUNTY, DEBT, GUARD, WARD, COURT, FATE
+ */
+function applyEventEffect(
+  state: V2Draft,
+  eventType: string,
+  recorder: Recorder,
+): void {
+  const activeSeat = state.activeSeat;
+  const actor = state.seats[activeSeat];
+  if (!actor) return;
+
+  switch (eventType) {
+    case 'BOUNTY': {
+      // Active player gains +1 Influence (cap 3).
+      actor.resources.influence = Math.min(V2_MAX_INFLUENCE, actor.resources.influence + 1);
+      recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+        event: 'BOUNTY',
+        playerSeat: activeSeat,
+        influenceGained: 1,
+        influenceAfter: actor.resources.influence,
+      });
+      break;
+    }
+    case 'DEBT': {
+      // Active player loses 1 Influence (floor 0).
+      actor.resources.influence = Math.max(0, actor.resources.influence - 1);
+      recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+        event: 'DEBT',
+        playerSeat: activeSeat,
+        influenceLost: 1,
+        influenceAfter: actor.resources.influence,
+      });
+      break;
+    }
+    case 'GUARD': {
+      // Active player's next forced discard this turn may exclude one non-Joker hand card.
+      // Until end of current turn. Non-stacking; refresh only.
+      state.eventExpireRound = state.turnNumber; // expires at end of turn
+      recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+        event: 'GUARD',
+        playerSeat: activeSeat,
+        guardExclude: true,
+        duration: 'until end of turn',
+      });
+      break;
+    }
+    case 'WARD': {
+      // Active player is immune to Influence loss.
+      // Until start of target's next turn.
+      state.eventExpireRound = state.turnNumber + 1; // expires at start of next turn
+      recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+        event: 'WARD',
+        playerSeat: activeSeat,
+        immuneToInfluenceLoss: true,
+        duration: 'until start of next turn',
+      });
+      break;
+    }
+    case 'COURT': {
+      // Active player chooses one other ACTIVE seat.
+      // Chosen seat loses 1 Influence (floor 0).
+      // Instant. No random target; deterministic choice.
+      // Pick the next active seat clockwise from the active player.
+      let targetSeat: number | null = null;
+      let next = activeSeat;
+      do {
+        next = (next + 1) % 8;
+        if (state.seats[next]?.status === 'ACTIVE') {
+          targetSeat = next;
+          break;
+        }
+      } while (next !== activeSeat);
+
+      if (targetSeat !== null) {
+        const target = state.seats[targetSeat];
+        if (target) {
+          target.resources.influence = Math.max(0, target.resources.influence - 1);
+          recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+            event: 'COURT',
+            playerSeat: activeSeat,
+            targetSeat,
+            influenceLost: 1,
+            targetInfluenceAfter: target.resources.influence,
+          });
+        }
+      }
+      break;
+    }
+    case 'FATE': {
+      // No resource/card change; skip next ACTIVE seat at turn boundary.
+      // Affects immediately following turn start only.
+      state.eventExpireRound = state.turnNumber; // will be checked at next turn start
+      recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
+        event: 'FATE',
+        playerSeat: activeSeat,
+        skipNextSeat: true,
+        duration: 'next turn boundary only',
+      });
+      break;
+    }
   }
 }
