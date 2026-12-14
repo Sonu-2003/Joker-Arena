@@ -141,6 +141,9 @@ export function LandingScreen() {
             <Button size="lg" variant="secondary" iconLeft="lock" onClick={() => navigate('/join')}>
               Join with a code
             </Button>
+            <Button size="lg" variant="secondary" iconLeft="sparkles" onClick={() => navigate('/single-player')}>
+              Play Against AI
+            </Button>
           </div>
 
           <dl className={styles.facts}>

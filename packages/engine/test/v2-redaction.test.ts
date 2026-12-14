@@ -176,7 +176,19 @@ const EVENT_ALLOWLIST: Record<V2GameEvent['type'], readonly string[]> = {
     'reason',
   ],
   EXCHANGE: ['proposalId', 'fromSeat', 'toSeat', 'turnNumber', 'at'],
-  EVENT_APPLIED: [],
+  EVENT_APPLIED: [
+    'event',
+    'playerSeat',
+    'targetSeat',
+    'duration',
+    'influenceGained',
+    'influenceLost',
+    'influenceAfter',
+    'targetInfluenceAfter',
+    'guardExclude',
+    'immuneToInfluenceLoss',
+    'skipNextSeat',
+  ],
   SHOWDOWN_STARTED: ['contenders', 'turnNumber', 'jokerHolderSeat'],
   SHOWDOWN_RESOLVED: ['winnerSeat', 'contenders', 'choices', 'reason'],
 };
@@ -575,6 +587,38 @@ describe('v2 event redaction', () => {
     }
   });
 
+  it('publishes only the approved fields of random-event announcements', () => {
+    const applied = event('EVENT_APPLIED', 'PUBLIC', 0, {
+      event: 'BOUNTY',
+      playerSeat: 0,
+      influenceGained: 1,
+      influenceAfter: 3,
+      secret: 'LEAK',
+      hands: [{ seat: 0, status: 'ACTIVE', hand: [cardAt(0)] }],
+    });
+    expect(redactV2Events([applied], 0)[0]?.payload).toEqual({
+      event: 'BOUNTY',
+      playerSeat: 0,
+      targetSeat: null,
+      duration: null,
+      influenceGained: 1,
+      influenceLost: null,
+      influenceAfter: 3,
+      targetInfluenceAfter: null,
+      guardExclude: null,
+      immuneToInfluenceLoss: null,
+      skipNextSeat: null,
+    });
+    // Another seat learns the announcement but never the actor's resource total.
+    expect(redactV2Events([applied], 1)[0]?.payload.influenceAfter).toBeNull();
+    expect(redactV2Events([applied], 1)[0]?.payload).not.toHaveProperty('secret');
+    // Unknown event names still fail closed.
+    expect(
+      redactV2Events([event('EVENT_APPLIED', 'PUBLIC', 0, { event: 'FUTURE', playerSeat: 0 })], 0)[0]
+        ?.payload,
+    ).toEqual({});
+  });
+
   it('never forwards the custody log outside GAME_OVER', () => {
     const custody = [{ seq: 1, fromSeat: null, toSeat: 0, reason: 'DEAL', turnNumber: 1, at: 12 }];
     for (const type of Object.keys(EVENT_ALLOWLIST) as V2GameEvent['type'][]) {
@@ -620,7 +664,7 @@ describe('v2 event redaction', () => {
     expect(redactV2Events([over], 0)[0]?.payload.jokerCustody).toBeNull();
   });
 
-  it('fails closed for unimplemented and unknown event types', () => {
+  it('fails closed for malformed or unknown event types', () => {
     const failClosed = ['EVENT_APPLIED'] as const;
     for (const type of failClosed) {
       const [redacted] = redactV2Events(

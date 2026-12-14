@@ -270,6 +270,14 @@ export interface V2GameState {
   readonly eventActiveRound: number | null;
   /** Round on which the current active event was triggered. */
   readonly eventExpireRound: number | null;
+  /** Seat whose forced discard is protected by GUARD until its turn ends. */
+  readonly eventGuardSeat: number | null;
+  /** Seat protected from Influence loss by WARD until its next turn begins. */
+  readonly eventWardSeat: number | null;
+  /** Turn on which WARD was applied, so it expires at that seat's next turn. */
+  readonly eventWardTurn: number | null;
+  /** Seat FATE will skip at the next turn boundary. */
+  readonly eventSkipSeat: number | null;
   /** Round at which the current event effect expires, or null. */
   readonly winnerSeat: number | null;
   readonly endReason: V2EndReason | null;

@@ -16,6 +16,7 @@ export type Route =
   | { name: 'join' }
   | { name: 'lobby'; code: string }
   | { name: 'table'; code: string }
+  | { name: 'singlePlayer'; config: { playerCount: number; humanSeat: number } }
   | { name: 'notFound' };
 
 export function parseRoute(pathname: string): Route {
@@ -24,6 +25,7 @@ export function parseRoute(pathname: string): Route {
   if (path === '/') return { name: 'landing' };
   if (path === '/create') return { name: 'create' };
   if (path === '/join') return { name: 'join' };
+  if (path === '/single-player') return { name: 'singlePlayer', config: { playerCount: 4, humanSeat: 0 } };
 
   const lobby = /^\/lobby\/([a-zA-Z0-9]{1,12})$/.exec(path);
   if (lobby?.[1]) return { name: 'lobby', code: lobby[1].toUpperCase() };

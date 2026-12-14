@@ -9,7 +9,7 @@
 
 import { SEAT_COUNT, activeSeats, createSeats, dealGame, nextSeatIndex } from '../deal.js';
 import { findMatchingCards, isJoker, JOKER_ID, rankOf, RANKS, type CardId } from '../cards.js';
-import { commitSeed, generateSeed, normalizeSeed, SeededRng, toHex } from '../rng.js';
+import { commitSeed, generateSeed, normalizeSeed, SeededRng, shuffleInPlace, toHex } from '../rng.js';
 import { assertV2Invariants } from './v2invariants.js';
 import type {
   V2Action,
@@ -61,6 +61,34 @@ const V2_ABILITY_COSTS: Record<V2AbilityId, number> = {
   JACK: 1,
 };
 export { V2_ABILITY_COSTS };
+
+/**
+ * The six approved random events are encoded as a twelve-card event deck (two
+ * copies of each event) that is shuffled from a dedicated deterministic stream.
+ * The event deck is a presentation catalogue, not part of the 53-card game deck,
+ * so its tokens deliberately reuse rank identities without entering the
+ * playable zones tracked by the invariants.
+ *
+ * Rank → event mapping (see `drawEventFromDeck`):
+ *   2 → BOUNTY, 3 → DEBT, 4 → GUARD, 5 → WARD, 6 → COURT, 7 → FATE.
+ */
+const EVENT_DECK_TEMPLATE: readonly CardId[] = [
+  '2C', '2D',
+  '3C', '3D',
+  '4C', '4D',
+  '5C', '5D',
+  '6C', '6D',
+  '7C', '7D',
+];
+
+/**
+ * Builds the shuffled event deck from a derived stream so the main gameplay RNG
+ * cursor is untouched and every deal stays deterministic for a given seed.
+ */
+function buildEventDeck(seed: Uint8Array): CardId[] {
+  const eventRng = new SeededRng(seed, 1_000_000);
+  return shuffleInPlace([...EVENT_DECK_TEMPLATE], eventRng);
+}
 
 type DeepMutable<T> = T extends readonly (infer U)[]
   ? DeepMutable<U>[]
@@ -117,6 +145,33 @@ function deadline(now: number, config: V2GameConfig): number {
 
 function nextActive(state: V2Draft, from: number): number {
   return nextSeatIndex(from, (seat) => seat.status === 'ACTIVE', state.seats);
+}
+
+/** Highest-ranked non-Joker among the given cards, used by GUARD protection. */
+function highestRanked(cards: readonly CardId[]): CardId | null {
+  let best: CardId | null = null;
+  for (const cardId of cards) {
+    if (isJoker(cardId)) continue;
+    if (best === null || rankIndex(cardId) > rankIndex(best)) best = cardId;
+  }
+  return best;
+}
+
+/** WARD protects its seat from Influence loss until that seat's next turn. */
+function influenceLossBlocked(state: V2Draft, seatIndex: number): boolean {
+  return state.eventWardSeat === seatIndex;
+}
+
+/** Applies an Influence loss unless WARD absorbs it; returns the actual loss. */
+function loseInfluence(
+  state: V2Draft,
+  seat: V2Draft['seats'][number],
+  amount: number,
+): number {
+  if (influenceLossBlocked(state, seat.seatIndex)) return 0;
+  const before = seat.resources.influence;
+  seat.resources.influence = Math.max(0, before - amount);
+  return before - seat.resources.influence;
 }
 
 function removeCard(hand: CardId[], cardId: CardId): boolean {
@@ -429,10 +484,7 @@ function judgeClaim(state: V2Draft, recorder: Recorder, at: number): void {
       });
     }
   } else {
-    claimant.resources.influence = Math.max(
-      0,
-      claimant.resources.influence - V2_FALSE_CLAIM_INFLUENCE_PENALTY,
-    );
+    loseInfluence(state, claimant, V2_FALSE_CLAIM_INFLUENCE_PENALTY);
     for (const seatIndex of claim.challengers) {
       const challenger = state.seats[seatIndex];
       if (!challenger || challenger.status !== 'ACTIVE') continue;
@@ -708,7 +760,22 @@ function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   // this is reached; expire the outgoing proposer's open proposals before the
   // victory check and before the next turn begins.
   expireNegotiationsForSeat(state, from, recorder, at);
-  const next = nextActive(state, from);
+
+  // GUARD ends with the guarded seat's turn.
+  if (state.eventGuardSeat === from) state.eventGuardSeat = null;
+
+  let next = nextActive(state, from);
+
+  // FATE skips exactly the seat that followed the event's active player.
+  if (state.eventSkipSeat !== null) {
+    const skipped = state.eventSkipSeat;
+    state.eventSkipSeat = null;
+    if (next === skipped) {
+      const afterSkipped = nextActive(state, skipped);
+      if (afterSkipped !== -1) next = afterSkipped;
+    }
+  }
+
   if (next === -1) {
     checkVictory(state, recorder, at);
     if (state.phase !== 'GAME_OVER') endGame(state, recorder, null, 'DRAW', at);
@@ -718,6 +785,15 @@ function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   recorder.emit('TURN_ENDED', 'PUBLIC', null, { seat: from, nextSeat: next });
 
   if (next <= from) state.round += 1;
+  // WARD ends when the warded seat's next turn begins, before a new event fires.
+  if (
+    state.eventWardSeat !== null &&
+    state.eventWardSeat === next &&
+    state.eventWardTurn !== state.turnNumber
+  ) {
+    state.eventWardSeat = null;
+    state.eventWardTurn = null;
+  }
   state.activeSeat = next;
   state.turnNumber += 1;
   state.source = state.deck.length > 0 ? 'DECK' : 'HAND';
@@ -726,19 +802,24 @@ function startNextTurn(state: V2Draft, recorder: Recorder, at: number): void {
   state.pending = null;
   state.deadlineAt = deadline(at, state.config);
 
-  // N-random-events: trigger event at round boundary (after first round, at most one per round).
-  // Check if current event has expired at turn boundary.
-  if (state.eventActiveRound !== null && state.eventActiveRound === state.turnNumber - 1) {
+  // Random events: at most one event per round, from round 2 onward. An event
+  // stays active for the round it was drawn on; the next round boundary clears
+  // it before the following event may trigger. `eventTriggerRound` records the
+  // last round that produced an event so a single event cannot re-fire.
+  if (state.eventActiveRound !== null && state.round > state.eventActiveRound) {
     state.eventActiveRound = null;
     state.eventExpireRound = null;
   }
-  // Check if a new event should be triggered.
-  if (state.eventActiveRound === null && state.eventTriggerRound !== null && state.round > state.eventTriggerRound) {
+  if (
+    state.eventActiveRound === null &&
+    state.eventTriggerRound !== null &&
+    state.round > state.eventTriggerRound
+  ) {
     const eventDrawResult = drawEventFromDeck(state);
     if (eventDrawResult.eventType !== null) {
       applyEventEffect(state, eventDrawResult.eventType, recorder);
-      state.eventActiveRound = state.turnNumber;
-      state.eventExpireRound = null; // depends on event type
+      state.eventActiveRound = state.round;
+      state.eventTriggerRound = state.round;
     }
   }
 
@@ -800,13 +881,18 @@ function resolveNormalDraw(
   at: number,
 ): void {
   // N-5: reserved cards are unavailable as matches, discards, or ability cards.
-  const matches = findMatchingCards(legalHandDiscards(state, seatIndex), drawnCard);
+  const legal = legalHandDiscards(state, seatIndex);
+  // GUARD protects one high non-Joker card from this turn's forced discard.
+  const guarded =
+    state.eventGuardSeat === seatIndex ? highestRanked(legal) : null;
+  const discardable = guarded === null ? legal : legal.filter((cardId) => cardId !== guarded);
+  const matches = findMatchingCards(discardable, drawnCard);
 
   if (matches.length === 0) {
     state.phase = 'AWAITING_DISCARD';
     state.pending = {
       type: 'DISCARD',
-      options: [...legalHandDiscards(state, seatIndex), drawnCard],
+      options: [...discardable, drawnCard],
     };
     return;
   }
@@ -1326,11 +1412,15 @@ export function createV2Game(input: V2CreateGameInput): V2CreateGameResult {
     deadlineAt: deadline(now, config),
     version: 0,
     eventSeq: 0,
-    eventDeck: [],
+    eventDeck: buildEventDeck(seed),
     eventDrawIndex: 0,
     eventTriggerRound: 1,
     eventActiveRound: null,
     eventExpireRound: null,
+    eventGuardSeat: null,
+    eventWardSeat: null,
+    eventWardTurn: null,
+    eventSkipSeat: null,
     seed: toHex(seed),
     seedCommit: commitSeed(seed),
     rngCursor: rng.cursor,
@@ -1722,19 +1812,21 @@ function applyEventEffect(
       break;
     }
     case 'DEBT': {
-      // Active player loses 1 Influence (floor 0).
-      actor.resources.influence = Math.max(0, actor.resources.influence - 1);
+      // Active player loses 1 Influence (floor 0), unless WARD absorbs it.
+      const lost = loseInfluence(state, actor, 1);
       recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
         event: 'DEBT',
         playerSeat: activeSeat,
-        influenceLost: 1,
+        influenceLost: lost,
         influenceAfter: actor.resources.influence,
+        ...(lost === 0 ? { immuneToInfluenceLoss: true } : {}),
       });
       break;
     }
     case 'GUARD': {
-      // Active player's next forced discard this turn may exclude one non-Joker hand card.
-      // Until end of current turn. Non-stacking; refresh only.
+      // The active player's highest legal hand card is protected from this
+      // turn's forced discard. The marker clears when their turn ends.
+      state.eventGuardSeat = activeSeat;
       state.eventExpireRound = state.turnNumber; // expires at end of turn
       recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
         event: 'GUARD',
@@ -1745,9 +1837,11 @@ function applyEventEffect(
       break;
     }
     case 'WARD': {
-      // Active player is immune to Influence loss.
-      // Until start of target's next turn.
-      state.eventExpireRound = state.turnNumber + 1; // expires at start of next turn
+      // The active player is immune to Influence loss until their next turn
+      // begins. `startNextTurn` clears the marker at that boundary.
+      state.eventWardSeat = activeSeat;
+      state.eventWardTurn = state.turnNumber;
+      state.eventExpireRound = state.turnNumber + 1;
       recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
         event: 'WARD',
         playerSeat: activeSeat,
@@ -1757,10 +1851,8 @@ function applyEventEffect(
       break;
     }
     case 'COURT': {
-      // Active player chooses one other ACTIVE seat.
-      // Chosen seat loses 1 Influence (floor 0).
-      // Instant. No random target; deterministic choice.
-      // Pick the next active seat clockwise from the active player.
+      // The active player's next ACTIVE neighbour loses 1 Influence (floor 0).
+      // The choice is deterministic: no hidden information is consulted.
       let targetSeat: number | null = null;
       let next = activeSeat;
       do {
@@ -1774,22 +1866,24 @@ function applyEventEffect(
       if (targetSeat !== null) {
         const target = state.seats[targetSeat];
         if (target) {
-          target.resources.influence = Math.max(0, target.resources.influence - 1);
+          const lost = loseInfluence(state, target, 1);
           recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
             event: 'COURT',
             playerSeat: activeSeat,
             targetSeat,
-            influenceLost: 1,
+            influenceLost: lost,
             targetInfluenceAfter: target.resources.influence,
+            ...(lost === 0 ? { immuneToInfluenceLoss: true } : {}),
           });
         }
       }
       break;
     }
     case 'FATE': {
-      // No resource/card change; skip next ACTIVE seat at turn boundary.
-      // Affects immediately following turn start only.
-      state.eventExpireRound = state.turnNumber; // will be checked at next turn start
+      // The next ACTIVE seat after this one is skipped at the turn boundary.
+      const skipped = nextActive(state, activeSeat);
+      state.eventSkipSeat = skipped === -1 ? null : skipped;
+      state.eventExpireRound = state.turnNumber;
       recorder.emit('EVENT_APPLIED', 'PUBLIC', activeSeat, {
         event: 'FATE',
         playerSeat: activeSeat,

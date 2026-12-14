@@ -8,6 +8,7 @@ import { JoinRoomScreen } from './screens/JoinRoomScreen';
 import { LandingScreen } from './screens/LandingScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { NotFoundScreen } from './screens/NotFoundScreen';
+import { SinglePlayerTableScreen } from './screens/SinglePlayerTableScreen';
 import { TableScreen } from './screens/TableScreen';
 import { ProfileProvider } from './state/profile';
 import { SettingsProvider, useAppReducedMotion } from './state/settings';
@@ -29,6 +30,8 @@ function screenKey(route: Route): string {
       return `lobby-${route.code}`;
     case 'table':
       return `table-${route.code}`;
+    case 'singlePlayer':
+      return 'single-player';
     case 'notFound':
       return 'not-found';
   }
@@ -46,6 +49,8 @@ function routeTitle(route: Route): string {
       return `Lobby ${route.code} · Joker's Table`;
     case 'table':
       return `Table ${route.code} · Joker's Table`;
+    case 'singlePlayer':
+      return "Single-player table · Joker's Table";
     case 'notFound':
       return "Not found · Joker's Table";
   }
@@ -63,6 +68,8 @@ function renderScreen(route: Route) {
       return <LobbyScreen code={route.code} />;
     case 'table':
       return <TableScreen code={route.code} />;
+    case 'singlePlayer':
+      return <SinglePlayerTableScreen config={route.config} />;
     case 'notFound':
       return <NotFoundScreen />;
   }
@@ -71,7 +78,7 @@ function renderScreen(route: Route) {
 function Shell() {
   const { route } = useRouter();
   const reduced = useAppReducedMotion();
-  const isTable = route.name === 'table';
+  const isTable = route.name === 'table' || route.name === 'singlePlayer';
   const key = screenKey(route);
 
   useEffect(() => {

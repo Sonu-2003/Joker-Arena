@@ -586,9 +586,33 @@ function redactedEventPayload(event: V2GameEvent, viewerIndex: number | null): R
         turnNumber: pickNumber(payload, 'turnNumber'),
         at: pickNumber(payload, 'at'),
       };
-    case 'EVENT_APPLIED':
-      // D-10 remains unresolved.
-      return {};
+    case 'EVENT_APPLIED': {
+      // The six opaque random events are now implemented. Their public
+      // presentation fields are exposed through an allowlist; an unknown or
+      // malformed event name still fails closed (the D-10 handshake). Other
+      // seats' resource totals are never disclosed — only the viewer's own
+      // resulting total is returned.
+      const eventName = pickString(payload, 'event');
+      const publicEvents = new Set(['BOUNTY', 'DEBT', 'GUARD', 'WARD', 'COURT', 'FATE']);
+      if (eventName === null || !publicEvents.has(eventName)) return {};
+      const playerSeat = pickNumber(payload, 'playerSeat');
+      const targetSeat = pickNumber(payload, 'targetSeat');
+      const ownResult = viewerIndex !== null && playerSeat === viewerIndex;
+      const ownTargetResult = viewerIndex !== null && targetSeat === viewerIndex;
+      return {
+        event: eventName,
+        playerSeat,
+        targetSeat,
+        duration: pickString(payload, 'duration'),
+        influenceGained: pickNumber(payload, 'influenceGained'),
+        influenceLost: pickNumber(payload, 'influenceLost'),
+        influenceAfter: ownResult ? pickNumber(payload, 'influenceAfter') : null,
+        targetInfluenceAfter: ownTargetResult ? pickNumber(payload, 'targetInfluenceAfter') : null,
+        guardExclude: pickBoolean(payload, 'guardExclude'),
+        immuneToInfluenceLoss: pickBoolean(payload, 'immuneToInfluenceLoss'),
+        skipNextSeat: pickBoolean(payload, 'skipNextSeat'),
+      };
+    }
     case 'SHOWDOWN_RESOLVED':
       // E5 (owner-approved): revealed selections stay public in the terminal
       // record. This event is only emitted after the reveal or at game over.

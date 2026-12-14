@@ -1,0 +1,380 @@
+/* Single-player salon: setup stage. The in-game felt is the shared
+   TableScreen.module.css surface, so this file only dresses the ante room. */
+
+.setupScreen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(43, 14, 24, 0.55), transparent 60%),
+    var(--ink);
+  isolation: isolate;
+}
+
+.setupBar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 66px;
+  padding: calc(0.6rem + env(safe-area-inset-top)) clamp(0.9rem, 3vw, 2rem) 0.6rem;
+  background: linear-gradient(180deg, rgba(6, 5, 8, 0.94) 25%, rgba(6, 5, 8, 0));
+}
+
+.backButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--ash);
+  background: rgba(10, 8, 12, 0.5);
+  transition:
+    color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    background var(--dur-2) var(--ease-out);
+}
+
+.backButton:hover,
+.backButton:focus-visible {
+  color: var(--champagne);
+  border-color: var(--line-strong);
+  background: rgba(20, 18, 22, 0.8);
+}
+
+.soloTag {
+  margin-left: auto;
+  padding: 0.28rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--gold-bright);
+  font-family: var(--font-ui);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.setupStage {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: clamp(1rem, 4vw, 3rem) var(--page-pad) clamp(2rem, 6vw, 4rem);
+}
+
+.feltGlow {
+  position: absolute;
+  inset: 8% 6% 0;
+  z-index: -1;
+  border-radius: 50%;
+  background:
+    radial-gradient(60% 60% at 50% 40%, rgba(56, 92, 70, 0.28), transparent 72%),
+    radial-gradient(50% 50% at 50% 55%, rgba(201, 162, 39, 0.1), transparent 70%);
+  filter: blur(24px);
+  pointer-events: none;
+}
+
+.setupPanel {
+  position: relative;
+  width: min(760px, 100%);
+  padding: clamp(1.4rem, 4vw, 2.8rem);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(32, 28, 36, 0.92), rgba(14, 12, 17, 0.96)),
+    var(--surface-solid);
+  box-shadow: var(--shadow-deep);
+}
+
+.eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--gold);
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0;
+  color: var(--ivory);
+  font-family: var(--font-display);
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.lede {
+  max-width: 56ch;
+  margin: 0.85rem 0 0;
+  color: var(--ivory-dim);
+  font-size: 0.94rem;
+  line-height: 1.6;
+}
+
+.decor {
+  position: absolute;
+  top: clamp(0.6rem, 2vw, 1.4rem);
+  right: clamp(0.6rem, 2vw, 1.6rem);
+  display: flex;
+  align-items: flex-end;
+  width: 132px;
+  height: 120px;
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+.decorCard,
+.decorJoker {
+  position: absolute;
+  width: 58px;
+  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.5));
+}
+
+.decorCard {
+  transform: rotate(calc(-6deg + var(--deal-index, 0) * 12deg));
+}
+
+.decorCard:nth-child(1) {
+  left: 0;
+  bottom: 4px;
+}
+
+.decorCard:nth-child(2) {
+  right: 0;
+  bottom: 8px;
+}
+
+.decorJoker {
+  left: 50%;
+  bottom: 22px;
+  z-index: 2;
+  width: 62px;
+  transform: translateX(-50%) rotate(2deg);
+}
+
+.group {
+  margin: 1.6rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: 0.6rem;
+  padding: 0;
+  color: var(--ash);
+  font-family: var(--font-ui);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.optionRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.option,
+.optionActive {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.85rem 0.4rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: rgba(10, 8, 12, 0.5);
+  color: var(--ivory-dim);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) var(--ease-out),
+    background var(--dur-2) var(--ease-out),
+    transform var(--dur-2) var(--ease-out);
+}
+
+.option:hover,
+.option:focus-visible {
+  border-color: var(--line-strong);
+  background: rgba(24, 20, 28, 0.72);
+}
+
+.optionActive {
+  border-color: rgba(201, 162, 39, 0.6);
+  background:
+    linear-gradient(180deg, rgba(75, 18, 32, 0.55), rgba(20, 18, 22, 0.8));
+  box-shadow: var(--shadow-gold);
+}
+
+.optionNumber {
+  color: var(--ivory);
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.optionActive .optionNumber {
+  color: var(--champagne);
+}
+
+.optionNote {
+  color: var(--ash-dim);
+  font-family: var(--font-ui);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.seatRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.seat,
+.seatActive {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem 0.5rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: rgba(10, 8, 12, 0.5);
+  color: var(--ivory-dim);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) var(--ease-out),
+    background var(--dur-2) var(--ease-out);
+}
+
+.seat:hover,
+.seat:focus-visible {
+  border-color: var(--line-strong);
+}
+
+.seatActive {
+  border-color: rgba(201, 162, 39, 0.6);
+  background: linear-gradient(180deg, rgba(75, 18, 32, 0.6), rgba(20, 18, 22, 0.78));
+  color: var(--champagne);
+}
+
+.seatMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--gold-bright);
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.seatLabel {
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem 1.2rem;
+  margin-top: 1.9rem;
+}
+
+.secondaryLink {
+  color: var(--ash);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
+}
+
+.secondaryLink:hover,
+.secondaryLink:focus-visible {
+  color: var(--champagne);
+  border-color: var(--line-strong);
+}
+
+.error {
+  margin: 1rem 0 0;
+  color: var(--signal-alert);
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.errorBanner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.1rem + env(safe-area-inset-bottom));
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  max-width: min(560px, calc(100vw - 2rem));
+  padding: 0.6rem 0.7rem 0.6rem 1rem;
+  transform: translateX(-50%);
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(179, 75, 92, 0.55);
+  background: rgba(24, 12, 16, 0.94);
+  box-shadow: var(--shadow-card);
+  color: var(--ivory-dim);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .decor {
+    display: none;
+  }
+
+  .optionRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .setupPanel {
+    border-radius: var(--radius-lg);
+  }
+
+  .actions {
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option,
+  .optionActive,
+  .seat,
+  .seatActive,
+  .backButton,
+  .secondaryLink {
+    transition: none;
+  }
+}
