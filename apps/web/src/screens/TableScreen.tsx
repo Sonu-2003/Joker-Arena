@@ -160,7 +160,7 @@ function pStr(payload: Record<string, unknown>, key: string): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-function eventLine(
+export function eventLine(
   event: MultiplayerEvent,
   seats: readonly MultiplayerSeat[],
   viewerSeat: number | null,
@@ -242,6 +242,55 @@ function eventLine(
         : `${at(pNum(event.payload, 'winnerSeat'))} takes the Final Showdown.`;
     case 'GAME_OVER':
       return 'The table ends.';
+    case 'BOUNTY': {
+      const seat = pNum(event.payload, 'playerSeat');
+      const influenceAfter = pNum(event.payload, 'influenceAfter');
+      if (seat === viewerSeat) {
+        return `BOUNTY: +1 Influence (${influenceAfter}/3).`;
+      }
+      return `${at(seat)} gains +1 Influence.`;
+    }
+    case 'DEBT': {
+      const seat = pNum(event.payload, 'playerSeat');
+      const influenceAfter = pNum(event.payload, 'influenceAfter');
+      if (seat === viewerSeat) {
+        return `DEBT: -1 Influence (${influenceAfter}/0).`;
+      }
+      return `${at(seat)} loses -1 Influence.`;
+    }
+    case 'GUARD': {
+      const seat = pNum(event.payload, 'playerSeat');
+      const duration = pStr(event.payload, 'duration');
+      if (seat === viewerSeat) {
+        return `GUARD: Next forced discard may exclude one non-Joker card (${duration}).`;
+      }
+      return `${at(seat)} has GUARD protection (${duration}).`;
+    }
+    case 'WARD': {
+      const seat = pNum(event.payload, 'playerSeat');
+      const duration = pStr(event.payload, 'duration');
+      if (seat === viewerSeat) {
+        return `WARD: Immune to Influence loss (${duration}).`;
+      }
+      return `${at(seat)} has WARD immunity (${duration}).`;
+    }
+    case 'COURT': {
+      const playerSeat = pNum(event.payload, 'playerSeat');
+      const targetSeat = pNum(event.payload, 'targetSeat');
+      const targetInfluenceAfter = pNum(event.payload, 'targetInfluenceAfter');
+      if (playerSeat === viewerSeat) {
+        const targetName = targetSeat !== null ? at(targetSeat) : '?';
+        return `COURT: ${targetName} loses -1 Influence (${targetInfluenceAfter}/0).`;
+      }
+      return null;
+    }
+    case 'FATE': {
+      const seat = pNum(event.payload, 'playerSeat');
+      if (seat === viewerSeat) {
+        return 'FATE: Your next turn is skipped.';
+      }
+      return `${at(seat)}'s next turn is skipped.`;
+    }
     default:
       return null;
   }
